@@ -346,7 +346,7 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
         for name in BOSS_HELPERS:
             from arena_runtime_support import HELPERS as reach_helpers
             from viper_runtime_support import HELPERS as viper_helpers
-            if name not in ('NephtisDialogueAdapter.exe','InhertPhaseAdapter.exe') and name not in reach_helpers|viper_helpers:shutil.copy2(V5/'runtime'/name,out/'runtime'/name)
+            if name not in ('NephtisDialogueAdapter.exe','NephtisDialogueCounterAdapter.exe','InhertPhaseAdapter.exe') and name not in reach_helpers|viper_helpers:shutil.copy2(V5/'runtime'/name,out/'runtime'/name)
         from arena_runtime_support import install as install_reach
         m['proximity_fixes']=install_reach(out)
         from viper_runtime_support import install as install_viper

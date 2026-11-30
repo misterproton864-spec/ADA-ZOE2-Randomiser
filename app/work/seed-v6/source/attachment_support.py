@@ -24,7 +24,7 @@ if($build.installable -ne $true){throw ('This seed is diagnostic only. Apply and
     text = text.replace(anchor, anchor + "\nif($build.seed -ne $manifest.seed -or $build.archive_sha256 -ne $manifest.patched_sha256){throw 'Build seed/archive metadata disagree. No helpers started.'}", 1)
     health_check = """if($manifest.health_multiplier_runtime.enabled){
  $health=$manifest.health_multiplier_runtime
- if($health.enemy_multiplier -notin @(1,2,3) -or $health.boss_multiplier -notin @(1,2,3)){throw 'Invalid health multiplier metadata'}
+ if($health.enemy_multiplier -notin @(1,2,3) -or $health.boss_multiplier -notin @(1,1.5,2,3)){throw 'Invalid health multiplier metadata'}
  $healthTargets=Join-Path $package $health.target_file
  if((Get-Sha $healthTargets) -ne $health.target_sha256){throw 'Health target list differs from this seed. No helpers started.'}
  if((Get-Sha (Join-Path $PSScriptRoot $health.helper)) -ne $health.helper_sha256){throw 'Health helper differs from this seed. No helpers started.'}
@@ -36,7 +36,7 @@ if($build.installable -ne $true){throw ('This seed is diagnostic only. Apply and
     text = text.replace(anchor, health_check + anchor, 1)
     hook = " }else{ & $path --attach-menu $games[0].Id }"
     branch = """ }elseif($helper.file -eq 'HealthMultiplierAdapter.exe'){
-  & $path --attach-menu $games[0].Id ([string]$manifest.health_multiplier_runtime.enemy_multiplier) ([string]$manifest.health_multiplier_runtime.boss_multiplier) (Join-Path $package $manifest.health_multiplier_runtime.target_file)
+  & $path --attach-menu $games[0].Id ([string]$manifest.health_multiplier_runtime.enemy_multiplier) ($manifest.health_multiplier_runtime.boss_multiplier.ToString([Globalization.CultureInfo]::InvariantCulture)) (Join-Path $package $manifest.health_multiplier_runtime.target_file)
  }else{ & $path --attach-menu $games[0].Id }"""
     if text.count(hook) != 1:
         raise ValueError('Cannot locate health attach boundary')

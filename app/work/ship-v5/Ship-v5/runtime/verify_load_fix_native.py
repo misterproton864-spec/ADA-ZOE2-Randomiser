@@ -53,6 +53,28 @@ try:
    ck(guard(None,callback)&1==1)
    ck(struct.unpack_from('<I',actor,0x15b0)[0]==(callback if ptr else 0x11223344))
    ck(struct.unpack_from('<I',actor,0x163c)[0]==72641)
+ # Replay the crash's SCX integer read and its native expression writer.
+ off=0x6000
+ reader=bytearray((folder/'nephtis-counter-cave.bin').read_bytes())
+ entry=0x1462dc5e0; tail=entry+13
+ ck(exe[raw(entry):raw(tail)]==bytes.fromhex('488b0569ad26fb8b88581b0000'))
+ struct.pack_into('<i',reader,3,0x7000-(off+7))
+ struct.pack_into('<i',reader,len(reader)-4,0x6100-(off+len(reader)))
+ put(off,reader)
+ native_tail=bytearray(exe[raw(tail):raw(tail)+0x40])
+ tail_end=native_tail.index(0xc3)+1
+ struct.pack_into('<i',native_tail,3,0x7010-(0x6100+7))
+ put(0x6100,native_tail[:tail_end])
+ put(0x7010,struct.pack('<Q',a+0x7025))
+ put(0x6200,b'\xf9\xe8'+struct.pack('<i',off-(0x6200+6))+bytes.fromhex('9c58c3'))
+ read_counter=ctypes.WINFUNCTYPE(ctypes.c_uint64)(a+0x6200)
+ for ptr in [0,ctypes.addressof(actor)]:
+  put(0x7000,struct.pack('<Q',ptr))
+  for value in [0,3000,20000,0xffffffff]:
+   struct.pack_into('<I',actor,0x1b58,value)
+   put(0x7020,b'\xff'*5)
+   read_counter()
+   ck(ctypes.string_at(a+0x7020,5)==b'\xc0'+struct.pack('<I',value if ptr else 0))
  report=dict(passed=True,checks=checks,music_mappings=len(mapping),actual_native_bank_lookup_cases=len(mapping),captured_crash_null_actor_tested=True,original_nephtis_setter_preserved=True,replacement_completion_untouched=True,gameplay_verified=False)
  (folder/'native-verification.json').write_text(json.dumps(report,indent=2));print(json.dumps(report))
 finally:k.VirtualFree(a,0,0x8000)

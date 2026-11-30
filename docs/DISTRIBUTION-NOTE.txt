@@ -1,0 +1,4 @@
+ADA 6.4.15-local.26-test.1 experimental Windows test build
+
+Extract the entire folder. Run ADA Randomiser.exe, then build a fresh seed.
+Each player supplies a supported Steam installation.

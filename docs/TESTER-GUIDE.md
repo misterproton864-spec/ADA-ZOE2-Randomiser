@@ -1,4 +1,4 @@
-# ADA Local.25 Test 2
+# ADA Local.26 Test 1
 
 Extract the entire ZIP. Keep `ADA Randomiser.exe`, `app`, and `runtime` together.
 Run the launcher and select your own supported Steam ZOE2 MARS installation.
@@ -16,3 +16,6 @@ with the seed, difficulty, arena and a description of what happened.
 
 Read [KNOWN-ISSUES.md](KNOWN-ISSUES.md) before testing. The ZIP contains the
 portable randomiser and its runtime. Players provide the game installation.
+
+Boss HP supports 1x, 1.5x, 2x, and 3x. To test Nephtis 1, rebuild seed
+`zoe2-d68f87781d2d2b93` with the original settings and load slot 06.

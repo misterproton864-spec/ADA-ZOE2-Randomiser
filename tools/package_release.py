@@ -1,4 +1,4 @@
-"""Package the checked Local.25 source using the pinned Local.22 runtime."""
+"""Package the checked Local.26 source using the pinned Local.25 tester ZIP."""
 import argparse
 import hashlib
 import json
@@ -22,7 +22,7 @@ def package(baseline_zip, output):
     baseline_zip, output = Path(baseline_zip).resolve(), Path(output).resolve()
     if output.exists() or output == baseline_zip:
         raise FileExistsError('Choose a new output filename; existing packages are preserved')
-    metadata = json.loads((ROOT / 'packaging/source-local25.json').read_text(encoding='utf-8'))
+    metadata = json.loads((ROOT / 'packaging/source-local26.json').read_text(encoding='utf-8'))
     if sha(baseline_zip.read_bytes()) != metadata['baseline_zip_sha256']:
         raise ValueError('Baseline ZIP SHA-256 does not match the pinned runtime input')
     rows = {}
@@ -56,15 +56,13 @@ def package(baseline_zip, output):
         'THIRD-PARTY-NOTICES.txt': 'THIRD-PARTY-NOTICES.txt',
     }.items():
         rows[target] = (ROOT / source).read_bytes()
-    rows['DISTRIBUTION-NOTE.txt'] = (
-        'ADA ' + metadata['version'] + ' - experimental prerelease\n\n'
-        'See README.md and KNOWN-ISSUES.md for setup and gameplay test status.\n'
-    ).encode('utf-8')
+    rows['DISTRIBUTION-NOTE.txt'] = (ROOT / 'docs/DISTRIBUTION-NOTE.txt').read_bytes()
     hashes = {name: sha(data) for name, data in sorted(rows.items())}
-    manifest = dict(format=1, edition='experimental-beta-public', version=metadata['version'],
+    manifest = dict(format=1, edition='experimental-beta-test', version=metadata['version'],
                     distribution_revision=metadata['distribution_revision'],
-                    runtime_source_zip=metadata['baseline_zip'],
-                    runtime_source_sha256=metadata['baseline_zip_sha256'],
+                    baseline_zip_sha256=metadata['baseline_zip_sha256'],
+                    runtime_source_zip=baseline_manifest.get('runtime_source_zip', metadata['baseline_zip']),
+                    runtime_source_sha256=baseline_manifest.get('runtime_source_sha256', metadata['baseline_zip_sha256']),
                     game_assets_included=False, files=hashes)
     rows['package-manifest.json'] = (json.dumps(manifest, indent=2) + '\n').encode('utf-8')
     forbidden = {'.pac', '.wem', '.bnk', '.awb', '.mdz', '.scx', '.tex', '.wav', '.iso', '.dmp', '.zsv'}

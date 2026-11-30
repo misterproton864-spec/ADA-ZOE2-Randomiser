@@ -13,7 +13,7 @@ SECRETS = [re.compile(r'gh[pousr]_[A-Za-z0-9_]{20,}'),
            re.compile(r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----'),
            re.compile(r'(?i)[A-Z]:[/\\]Users[/\\][^/\\\s"\']+')]
 
-def audit(root=ROOT, snapshot='source-local25.json'):
+def audit(root=ROOT, snapshot='source-local26.json'):
     errors = []
     modules = 0
     for path in sorted(root.rglob('*')):

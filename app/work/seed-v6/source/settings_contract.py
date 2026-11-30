@@ -46,8 +46,10 @@ def normalise(value=None):
  if out['repeat_rule'] not in ('no_repeat','compatible_exhaustion'):raise ValueError('Unknown boss repeat rule')
  chance=out['metatron_subweapon_chance_percent']
  if type(chance) is not int or not 0<=chance<=100:raise ValueError('Metatron chance must be a whole number from 0 to 100')
- for name in ('enemy_health_multiplier','boss_health_multiplier'):
-  if type(out[name]) is not int or out[name] not in (1,2,3):raise ValueError(name+' must be Normal (1×), Double (2×) or Triple (3×)')
+ enemy_hp=out['enemy_health_multiplier'];boss_hp=out['boss_health_multiplier']
+ if type(enemy_hp) is not int or enemy_hp not in (1,2,3):raise ValueError('Enemy health must be 1×, 2× or 3×')
+ if type(boss_hp) not in (int,float) or boss_hp not in (1,1.5,2,3):raise ValueError('Boss health must be 1×, 1.5×, 2× or 3×')
+ out['boss_health_multiplier']=1.5 if boss_hp==1.5 else int(boss_hp)
  out['enemy_percentages']=enemy_weights(out['enemy_percentages'])
  out['enabled_bosses']=boss_selection(out['enabled_bosses'],out['include_viola_ai'])
  out['enabled_subweapons']=weapon_selection(out['enabled_subweapons'])

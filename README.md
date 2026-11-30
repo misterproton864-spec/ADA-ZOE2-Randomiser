@@ -2,13 +2,13 @@
 
 An unofficial Windows randomiser for **ZONE OF THE ENDERS THE 2nd RUNNER: MARS**.
 
-**Current source: 6.4.15-local.25-test.2.** Read the [known issues](docs/KNOWN-ISSUES.md) before playtesting.
+**Current source: 6.4.15-local.26-test.1.** Read the [known issues](docs/KNOWN-ISSUES.md) before playtesting.
 
 ## Download and play
 
-**Latest tester download: [Local.24 experimental pre-release](https://github.com/misterproton864-spec/ADA-ZOE2-Randomiser/releases/tag/v6.4.15-local.24).**
+**Tester downloads are on the [Releases page](https://github.com/misterproton864-spec/ADA-ZOE2-Randomiser/releases).**
 
-Under **Assets**, download `ADA-Beta-Tester-Edition-6.4.15-local.24-github.1.zip`. The attached `SHA256SUMS.txt` provides its checksum. GitHub's automatically generated **Source code** ZIP is for developers and does not include the bundled Python runtime.
+Under **Assets**, download the portable tester ZIP for the version you want to run. The attached `SHA256SUMS.txt` provides its checksum. GitHub's automatically generated **Source code** ZIP is for developers and does not include the bundled Python runtime.
 
 1. Extract the entire tester ZIP. Keep `ADA Randomiser.exe`, `app` and `runtime` together.
 2. Close ZOE2, run **ADA Randomiser.exe**, and select your own Steam game folder.
@@ -29,9 +29,10 @@ Bosses stay in the boss pool. Zakat and Vector Cannon retain their established p
 
 ## Known limits
 
-The tool validates the supported executable and input files. Local.25 passed
-offline generation checks and targeted gameplay on one seed. The playable
-Jehuty model and full-charge energy ball still need investigation and testing.
+The tool validates the supported executable and input files. Local.26 Test 1
+passed offline validation and isolated Apply and Restore checks. Slot 06 loaded
+into Nephtis 1. Boss defeat, the next-area transition, and live HUD behaviour
+remain to be verified. The intermittent charge issue remains open.
 
 
 ## Report a problem or contribute

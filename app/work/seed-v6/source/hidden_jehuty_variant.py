@@ -35,9 +35,23 @@ _FRAME_DONOR = {
     'Naked Jehuty': 'jeh_naked',
 }
 
+_FRAME_FLOW_PREFIX = {
+    'jehuty': 'jeh',
+    'jeh_brk': 'jeh_brk',
+    'jeh_naked': 'jeh_naked',
+}
+
+
+def frame_flows(stage):
+    from archive_tools import strcode32
+
+    prefix = _FRAME_FLOW_PREFIX[stage]
+    return [f'{strcode32(f"{prefix}_{color}.flw"):08x}.flw'
+            for color in ('blue', 'yellow', 'red')]
+
 
 def audit_resources(archive):
-    """Resolve the CPU model, texture and shared default motion for each frame."""
+    """Resolve the CPU model, texture, health-dependent flows and default motion."""
     from archive_tools import L, strcode32
     from mixed_boss_catalog import payloads
 
@@ -68,6 +82,12 @@ def audit_resources(archive):
         native_model = model_key in hidden
         if native_model and (hidden[model_key] != model or hidden.get(texture_key) != texture):
             raise ValueError('Hidden Jehuty stage has a different model or texture: '+variant)
+        flows = frame_flows(source)
+        for key in flows:
+            if key not in files:
+                raise ValueError('CPU Jehuty is missing a health-dependent flow: '+variant+'/'+key)
+            if key in hidden and hidden[key] != files[key]:
+                raise ValueError('Hidden Jehuty uses a different health-dependent flow: '+variant+'/'+key)
         archive_source = 'ex03' if native_model else source
         suffix = texture_key[:-4]
         names = [f'@{archive_source}_{suffix}{ext}' for ext in ('.dat', '.tbl')]
@@ -77,7 +97,8 @@ def audit_resources(archive):
         result[variant] = dict(
             model=model_key, model_sha256=hashlib.sha256(model).hexdigest(),
             texture=texture_key, texture_sha256=hashlib.sha256(texture).hexdigest(),
-            donor=archive_source, stage_imports=[] if native_model else [texture_key, model_key],
+            donor=archive_source, stage_imports=[key for key in (texture_key, model_key, *flows) if key not in hidden],
+            flow_donor=source, flows={key: hashlib.sha256(files[key]).hexdigest() for key in flows},
             atlas_aliases={} if native_model else aliases, frame_flag=f'{frame_flag:016x}',
             motion_script=motion_key, motion_script_sha256=hashlib.sha256(motion).hexdigest(),
             motion_library=library_key, motion_library_sha256=hashlib.sha256(library).hexdigest(),
@@ -121,7 +142,9 @@ def plan(archive, seed, settings):
     variant = min(enabled, key=lambda name: hashlib.sha256(f'{seed}\0hidden-jehuty\0{name}'.encode()).digest())
     resources = audit_resources(archive)[variant]
     donor = payloads(archive, resources['donor'])
-    added = {key: donor[key] for key in resources['stage_imports']}
+    flow_donor = payloads(archive, resources['flow_donor'])
+    added = {key: (flow_donor if key in resources['flows'] else donor)[key]
+             for key in resources['stage_imports']}
     report = dict(stage=STAGE, identity='Jehuty', variant=variant, candidates=enabled,
                   resources=resources, helper=HELPER if variant != 'Naked Jehuty' else None)
     return report, added

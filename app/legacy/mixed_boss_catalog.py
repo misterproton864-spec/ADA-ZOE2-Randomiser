@@ -51,6 +51,8 @@ def assets(archive,profile):
  if profile['boss']=='Jehuty':
   info=profile['frame_resources'];donor=info['donor'];data=payloads(archive,donor)
   keys=(info['texture'],info['model']);selected={name:data[name] for name in keys}
+  flow_data=payloads(archive,info['flow_donor'])
+  selected.update({name:flow_data[name] for name in info['flows']})
   # The shared CPU factory requests Naked Jehuty's motion script even
   # when a different frame is selected. Import the native encounter pair.
   native=payloads(archive,'ex03')

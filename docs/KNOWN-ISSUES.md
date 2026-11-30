@@ -1,3 +1,13 @@
+# Local.26 Test 1 gameplay checks
+
+- The reported Nephtis 1 encounter loaded in the slot 06 retest. Defeat and
+  the next-area transition remain unverified. The Nephtis clone arena guard
+  passed offline checks and is awaiting gameplay verification.
+- Boss HP and HUD calculations passed offline checks. Live behaviour for
+  damage, healing, phases, and side modes remains unverified.
+- The intermittent charged energy ball issue remains open. It did not recur
+  on the slot 06 baseline pass.
+
 # Local.25 Test 2 gameplay checks
 
 - Playable Jehuty's body was reported missing after leaving the Jehuty Ver.2

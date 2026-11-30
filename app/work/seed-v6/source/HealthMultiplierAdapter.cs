@@ -26,11 +26,8 @@ public static class HealthMultiplierAdapter {
   public int ScaledMax;
   public int BaselineMax;
   public int LastCurrent;
-  public int Factor;
-  public int DisplayBaselineMax;
-  public int DisplayScaledMax;
-  public int LastDisplayCurrent;
-  public int StaleDisplayPolls;
+  public decimal Factor;
+  public bool DisplayInitialized;
  }
  sealed class State {
   public readonly Dictionary<long,Scaled> Actors=new Dictionary<long,Scaled>();
@@ -96,7 +93,7 @@ public static class HealthMultiplierAdapter {
   if(Sha(game.MainModule.FileName)!=ExpectedExe)throw new InvalidOperationException("Unsupported ZOE2 executable");
   return game;
  }
- static bool Apply(IntPtr handle,long actor,int factor,State state) {
+ static bool Apply(IntPtr handle,long actor,decimal factor,State state) {
   if(factor==1||actor==0)return false;
   uint serial=U32(handle,actor+8);
   int maximum=I32(handle,actor+0xc24),current=I32(handle,actor+0xc20);
@@ -116,57 +113,42 @@ public static class HealthMultiplierAdapter {
   }
   // A native phase reset changes maximum HP; scale that new baseline once.
   if(I32(handle,actor+0xc24)!=maximum)return false;
-  int scaledMaximum=maximum*factor;
+  int scaledMaximum=ScaleHp(maximum,factor);
   Write(handle,actor+0xc24,BitConverter.GetBytes(scaledMaximum));
   int now=I32(handle,actor+0xc20);
-  if(now>0&&now<=maximum)Write(handle,actor+0xc20,BitConverter.GetBytes(now*factor));
+  int scaledCurrent=now>0&&now<=maximum?ScaleHp(now,factor):now;
+  if(scaledCurrent!=now)Write(handle,actor+0xc20,BitConverter.GetBytes(scaledCurrent));
   state.Actors[actor]=new Scaled{Serial=serial,ScaledMax=scaledMaximum,BaselineMax=maximum,
-   LastCurrent=now>0&&now<=maximum?now*factor:now,Factor=factor};
+   LastCurrent=scaledCurrent,Factor=factor};
   state.Changed++;
   return true;
  }
- static bool SyncBossDisplay(IntPtr handle,long actor,int factor,State state,int displayOffset=0x8c0) {
+ static int ScaleHp(int hp,decimal factor) {
+  return Decimal.ToInt32(Decimal.Round(hp*factor,0,MidpointRounding.AwayFromZero));
+ }
+ static bool SyncBossDisplay(IntPtr handle,long actor,decimal factor,State state,int displayOffset=0x8c0) {
   Scaled scaled;
   if(!state.Actors.TryGetValue(actor,out scaled)||scaled.Factor!=factor||
-     scaled.Serial!=U32(handle,actor+8)||I32(handle,actor+0xc20)<=0)return false;
-  int combat=I32(handle,actor+0xc20);
+     scaled.Serial!=U32(handle,actor+8)||I32(handle,actor+0xc24)!=scaled.ScaledMax)return false;
   long display=actor+displayOffset;
-  int current=U16(handle,display),maximum=U16(handle,display+2);
-  if(maximum==scaled.DisplayScaledMax&&maximum>0) {
-   if(current==scaled.DisplayBaselineMax&&scaled.LastDisplayCurrent<scaled.DisplayScaledMax&&
-      combat==scaled.ScaledMax) {
-    Write(handle,display,BitConverter.GetBytes((ushort)scaled.DisplayScaledMax));
-    scaled.LastDisplayCurrent=scaled.DisplayScaledMax;
-    scaled.StaleDisplayPolls=0;
-    return true;
-   }
-   // A native update to the display current takes priority. Repair only a
-   // value that stays above the combat HP fraction for two monitor polls.
-   int expected=(int)(((long)combat*maximum+scaled.ScaledMax/2)/scaled.ScaledMax);
-   if(current>expected+1&&current==scaled.LastDisplayCurrent)scaled.StaleDisplayPolls++;
-   else scaled.StaleDisplayPolls=0;
-   if(scaled.StaleDisplayPolls>=2) {
-    Write(handle,display,BitConverter.GetBytes((ushort)expected));
-    scaled.LastDisplayCurrent=expected;scaled.StaleDisplayPolls=0;
-    return true;
-   }
-   scaled.LastDisplayCurrent=current;
-   return false;
-  }
-  // The native boss factory writes these 16-bit display fields separately
-  // from the 32-bit combat HP. Keep the display below the signed 16-bit cap
-  // and preserve the initial phase fraction when triple combat HP is larger.
-  if(maximum<=0||maximum>scaled.BaselineMax||current>maximum||maximum>32767)
-   return false;
-  int newMaximum=(int)Math.Min((long)maximum*factor,32767L);
-  int newCurrent=(int)(((long)current*newMaximum+maximum/2)/maximum);
-  Write(handle,display+2,BitConverter.GetBytes((ushort)newMaximum));
-  Write(handle,display,BitConverter.GetBytes((ushort)newCurrent));
-  scaled.DisplayBaselineMax=maximum;scaled.DisplayScaledMax=newMaximum;
-  scaled.LastDisplayCurrent=newCurrent;scaled.StaleDisplayPolls=0;
+  uint stored=U32(handle,display);
+  int displayMax=(int)(stored>>16);
+  // Wait until the native HUD node registers a valid maximum for this phase.
+  if(displayMax<=0||displayMax>Int16.MaxValue||
+     !scaled.DisplayInitialized&&displayMax>scaled.BaselineMax)return false;
+  int combat=Math.Max(0,Math.Min(I32(handle,actor+0xc20),scaled.ScaledMax));
+  int maximum=Math.Min(scaled.ScaledMax,Int16.MaxValue);
+  int current=(int)(((long)combat*maximum+scaled.ScaledMax/2)/scaled.ScaledMax);
+  // Preserve the full and empty endpoints even when the display has fewer units.
+  if(combat>0&&combat<scaled.ScaledMax&&maximum>1)
+   current=Math.Max(1,Math.Min(current,maximum-1));
+  uint desired=((uint)maximum<<16)|(uint)current;
+  scaled.DisplayInitialized=true;
+  if(stored==desired)return false;
+  Write(handle,display,BitConverter.GetBytes(desired));
   return true;
  }
- static void ScaleSpecialBoss(IntPtr handle,long image,long player,Targets targets,int factor,State state) {
+ static void ScaleSpecialBoss(IntPtr handle,long image,long player,Targets targets,decimal factor,State state) {
   if(factor==1)return;
   if(targets.ByStage.ContainsKey(state.Stage)) {
    // The Jehuty boss factory uses native player slot 2 in every arena.
@@ -196,7 +178,7 @@ public static class HealthMultiplierAdapter {
    }
   }
  }
- static HashSet<long> Bosses(IntPtr handle,long image,long player,Targets targets,int factor,State state) {
+ static HashSet<long> Bosses(IntPtr handle,long image,long player,Targets targets,decimal factor,State state) {
   HashSet<long> found=new HashSet<long>();
   if(!targets.ByStage.ContainsKey(state.Stage))return found;
   long sentinel=image+(0x1433fe270-ImageBase)+4*0xf8;
@@ -244,7 +226,7 @@ public static class HealthMultiplierAdapter {
    } catch {state.Failures++;}
   }
  }
- static void Monitor(int pid,int enemy,int boss,string path,string signal) {
+ static void Monitor(int pid,int enemy,decimal boss,string path,string signal) {
   using(Mutex mutex=new Mutex(false,"Local\\ZOE2Health-"+pid.ToString(CultureInfo.InvariantCulture))) {
    if(!mutex.WaitOne(0))throw new InvalidOperationException("A health monitor is already attached to this game process");
    try {
@@ -273,14 +255,14 @@ public static class HealthMultiplierAdapter {
    } finally {mutex.ReleaseMutex();}
   }
  }
- static void Attach(int pid,int enemy,int boss,string path) {
-  if(enemy<1||enemy>3||boss<1||boss>3||enemy==1&&boss==1)throw new InvalidOperationException("Invalid health multiplier selection");
+ static void Attach(int pid,int enemy,decimal boss,string path) {
+  if(enemy<1||enemy>3||(boss!=1&&boss!=1.5m&&boss!=2&&boss!=3)||enemy==1&&boss==1)throw new InvalidOperationException("Invalid health multiplier selection");
   if(!File.Exists(path))throw new FileNotFoundException("Health target list missing",path);
   Game(pid);LoadTargets(path);
   string signal="Local\\ZOE2HealthReady-"+Guid.NewGuid().ToString("N");
   using(EventWaitHandle ready=new EventWaitHandle(false,EventResetMode.ManualReset,signal)) {
    ProcessStartInfo start=new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName);
-   start.Arguments="--monitor "+pid+" "+enemy+" "+boss+" \""+path.Replace("\"","")+"\" "+signal;
+   start.Arguments="--monitor "+pid+" "+enemy+" "+boss.ToString(CultureInfo.InvariantCulture)+" \""+path.Replace("\"","")+"\" "+signal;
    start.UseShellExecute=false;start.CreateNoWindow=true;start.WindowStyle=ProcessWindowStyle.Hidden;
    start.RedirectStandardError=true;
    using(Process child=Process.Start(start)) {
@@ -330,13 +312,14 @@ public static class HealthMultiplierAdapter {
       U16(handle,actor+0x8c0)!=150||U16(handle,actor+0x8c2)!=300)
     throw new Exception("Boss display did not scale with combat HP");
    Marshal.WriteInt32(new IntPtr(actor+0xc20),120);
-   if(SyncBossDisplay(handle,actor,3,state)||U16(handle,actor+0x8c0)!=150||
-      !SyncBossDisplay(handle,actor,3,state)||U16(handle,actor+0x8c0)!=120)
-    throw new Exception("Stale boss display did not follow combat damage");
+   if(!SyncBossDisplay(handle,actor,3,state)||U16(handle,actor+0x8c0)!=120)
+    throw new Exception("Boss display did not follow combat damage");
    Marshal.WriteInt32(new IntPtr(actor+0xc20),150);
-   Marshal.WriteInt16(new IntPtr(actor+0x8c0),120);
-   if(SyncBossDisplay(handle,actor,3,state)||U16(handle,actor+0x8c0)!=120)
-    throw new Exception("Boss display damage was overwritten");
+   if(!SyncBossDisplay(handle,actor,3,state)||U16(handle,actor+0x8c0)!=150)
+    throw new Exception("Boss display did not follow healing");
+   Marshal.WriteInt32(new IntPtr(actor+0xc20),0);
+   if(!SyncBossDisplay(handle,actor,3,state)||U16(handle,actor+0x8c0)!=0)
+    throw new Exception("Boss display stayed visible at zero HP");
    Marshal.WriteInt32(new IntPtr(actor+0xc20),300);
    Marshal.WriteInt16(new IntPtr(actor+0x8c0),100);
    if(!SyncBossDisplay(handle,actor,3,state)||U16(handle,actor+0x8c0)!=300)
@@ -357,6 +340,15 @@ public static class HealthMultiplierAdapter {
       U16(handle,actor+0x8c0)!=16384||U16(handle,actor+0x8c2)!=32767||
       I32(handle,actor+0xc20)!=30000||I32(handle,actor+0xc24)!=60000)
     throw new Exception("Signed boss display cap changed combat HP or display fraction");
+   Marshal.WriteInt32(new IntPtr(actor+8),11);
+   Marshal.WriteInt32(new IntPtr(actor+0xc20),10000);
+   Marshal.WriteInt32(new IntPtr(actor+0xc24),10000);
+   Marshal.WriteInt16(new IntPtr(actor+0x8c0),10000);
+   Marshal.WriteInt16(new IntPtr(actor+0x8c2),10000);
+   if(!Apply(handle,actor,1.5m,state)||!SyncBossDisplay(handle,actor,1.5m,state)||
+      U16(handle,actor+0x8c0)!=15000||U16(handle,actor+0x8c2)!=15000||
+      I32(handle,actor+0xc24)!=15000||Apply(handle,actor,1.5m,state))
+    throw new Exception("150-percent boss HP and display scaling failed");
    string path=Path.GetTempFileName();
    try {
     File.WriteAllText(path,"ba02\t123\nvs_ba02\t456\n",Encoding.UTF8);
@@ -407,10 +399,10 @@ public static class HealthMultiplierAdapter {
   try {
    if(args.Length==1&&args[0]=="--self-test"){SelfTest();return 0;}
    if(args.Length==5&&args[0]=="--attach-menu") {
-    Attach(Int32.Parse(args[1]),Int32.Parse(args[2]),Int32.Parse(args[3]),args[4]);return 0;
+    Attach(Int32.Parse(args[1]),Int32.Parse(args[2]),Decimal.Parse(args[3],CultureInfo.InvariantCulture),args[4]);return 0;
    }
    if(args.Length==6&&args[0]=="--monitor") {
-    Monitor(Int32.Parse(args[1]),Int32.Parse(args[2]),Int32.Parse(args[3]),args[4],args[5]);return 0;
+    Monitor(Int32.Parse(args[1]),Int32.Parse(args[2]),Decimal.Parse(args[3],CultureInfo.InvariantCulture),args[4],args[5]);return 0;
    }
    throw new InvalidOperationException("Usage: --self-test or --attach-menu PID ENEMY_MULTIPLIER BOSS_MULTIPLIER TARGETS");
   } catch(Exception error) {Console.Error.WriteLine(error);return 1;}

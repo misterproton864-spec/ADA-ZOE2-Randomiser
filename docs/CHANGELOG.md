@@ -1,3 +1,13 @@
+## 6.4.15-local.26-test.1
+
+- Import each CPU Jehuty form's health-dependent effects. Damaged Jehuty
+  required a missing effect when loaded into Vascilia Nephtis 1.
+- Guard the Nephtis dialogue counter when a replacement occupies the arena.
+- Synchronise the boss HUD with current and scaled maximum combat HP, including
+  healing and zero HP. Add 1.5x boss HP alongside 1x, 2x, and 3x.
+- Slot 06 loaded Nephtis 1 on the guarded test build. Defeat, progression, and
+  HUD behaviour during live combat still need verification.
+
 ## 6.4.15-local.25-test.2
 
 - Preserve the moving-wall passage's native enemy counts while shuffling types.

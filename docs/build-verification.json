@@ -1,16 +1,13 @@
 {
-  "version": "6.4.15-local.25-test.2",
-  "targeted_gameplay_passes": [
-    "Moving-wall passage",
-    "Vic Viper in fr02",
-    "Jehuty Ver.2 in fr04g",
-    "Inhert in ba02",
-    "Viola AI rescue in Boss Sequence"
-  ],
-  "isolated_installer_apply_restore_files": 354,
-  "offline_boss_forms": 15,
-  "offline_unique_boss_sequence_replacements": 8,
-  "offline_boss_hp_targets": 29,
-  "ranged_pressure_offline_passed": true,
-  "full_gameplay_verified": false
+  "version": "6.4.15-local.26-test.1",
+  "seed": "zoe2-d68f87781d2d2b93",
+  "guarded_seed_archive_sha256": "6209444dd544115813bb0c915da9b726da82320544a61afb6ddbe55bd09575cc",
+  "seed_story_mappings_preserved": 14,
+  "isolated_apply_restore_files": 354,
+  "offline_arena_variant_checks": 115,
+  "offline_regression_tests_passed": 38,
+  "nephtis_slot_06_load_user_confirmed": true,
+  "nephtis_defeat_progression_verified": false,
+  "hud_gameplay_verified": false,
+  "charge_issue_resolved": false
 }

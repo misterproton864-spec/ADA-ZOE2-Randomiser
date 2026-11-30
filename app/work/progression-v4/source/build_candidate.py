@@ -164,7 +164,7 @@ def bank_helpers(old, new, m):
     builder += (LEGACY/'build_load_fix_adapters.py').read_text()
     (runtime/'generate-bank-guards.py').write_text(builder)
     subprocess.run([sys.executable,str(runtime/'generate-bank-guards.py'),str(OUT/'STAGE.DAT')],cwd=runtime,check=True)
-    for name in ('MusicSectorAdapter','NephtisDialogueAdapter'):
+    for name in ('MusicSectorAdapter','NephtisDialogueAdapter','NephtisDialogueCounterAdapter'):
         subprocess.run([CSC,'/nologo','/platform:x64','/optimize+', '/out:'+str(runtime/(name+'.exe')),str(runtime/(name+'.cs'))],check=True)
         subprocess.run([str(runtime/(name+'.exe')),'--self-test',str(runtime/'Load-Fix-Verification')],check=True)
     subprocess.run([sys.executable,str(runtime/'verify_load_fix_native.py')],cwd=runtime,check=True)

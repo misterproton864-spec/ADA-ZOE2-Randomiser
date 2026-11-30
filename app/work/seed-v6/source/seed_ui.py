@@ -30,7 +30,7 @@ def main():
  valley=tk.BooleanVar(value=False);ensure_mosquito=tk.BooleanVar(value=False)
  repeats=tk.BooleanVar(value=False)
  sequence=tk.BooleanVar(value=False);survival=tk.BooleanVar(value=False);extra=tk.BooleanVar(value=False)
- enemy_health=tk.IntVar(value=1);boss_health=tk.IntVar(value=1)
+ enemy_health=tk.IntVar(value=1);boss_health=tk.DoubleVar(value=1)
  weights={name:tk.IntVar(value=value) for name,value in DEFAULT_WEIGHTS.items()}
  bosses={name:tk.BooleanVar(value=name in DEFAULT_BOSSES) for name in BOSSES if name!='Viola AI (full rescue fight)'}
  weapons={ident:tk.BooleanVar(value=True) for ident in WEAPONS}
@@ -129,18 +129,18 @@ def main():
  ttk.Label(enemy_tab,text='Health choices take effect after Attach at the game main menu.').grid(row=13,column=0,columnspan=8,padx=10,pady=3,sticky='w')
  for index,name in enumerate(name for name in bosses if name not in (HIDDEN_AUMAAN,*JEHUTY_VARIANTS)):
   ttk.Checkbutton(boss_tab,text='Inhert (requires experimental opt-in)' if name=='Inhert' else name,variable=bosses[name]).grid(row=index//3,column=index%3,sticky='w',padx=12,pady=4)
- ttk.Checkbutton(boss_tab,text=HIDDEN_AUMAAN+' (experimental)',variable=bosses[HIDDEN_AUMAAN]).grid(row=13,column=0,columnspan=3,sticky='w',padx=12,pady=4)
- ttk.Label(boss_tab,text='Jehuty opponents (experimental)').grid(row=14,column=0,columnspan=3,sticky='w',padx=12)
+ ttk.Checkbutton(boss_tab,text=HIDDEN_AUMAAN+' (experimental)',variable=bosses[HIDDEN_AUMAAN]).grid(row=14,column=0,columnspan=3,sticky='w',padx=12,pady=4)
+ ttk.Label(boss_tab,text='Jehuty opponents (experimental)').grid(row=15,column=0,columnspan=3,sticky='w',padx=12)
  for index,name in enumerate(JEHUTY_VARIANTS):
-  ttk.Checkbutton(boss_tab,text=name,variable=bosses[name]).grid(row=15+index//2,column=index%2,sticky='w',padx=12)
+  ttk.Checkbutton(boss_tab,text=name,variable=bosses[name]).grid(row=16+index//2,column=index%2,sticky='w',padx=12)
  ttk.Checkbutton(boss_tab,text='Include Viola AI (experimental: deletion sequence needs retest)',variable=viola).grid(row=3,column=0,columnspan=3,sticky='w',padx=12,pady=4)
  ttk.Checkbutton(boss_tab,text='Include Inhert as opponent (experimental: arena testing needed)',variable=inhert).grid(row=7,column=0,columnspan=3,sticky='w',padx=12,pady=4)
  ttk.Checkbutton(boss_tab,text='Allow repeated identities after compatible pool exhaustion (explicit override)',variable=repeats).grid(row=8,column=0,columnspan=3,sticky='w',padx=12,pady=4)
  ttk.Label(boss_tab,text='Vic Viper movement, reachability and clone-death fixes apply automatically.').grid(row=9,column=0,columnspan=3,sticky='w',padx=12,pady=4)
  ttk.Checkbutton(boss_tab,text='Randomise Boss Sequence (experimental; requires Inhert enabled)',variable=sequence).grid(row=10,column=0,columnspan=3,sticky='w',padx=12,pady=4)
  ttk.Label(boss_tab,text='Boss health:').grid(row=11,column=0,padx=12,pady=4,sticky='w')
- for column,value,label in ((0,1,'Normal'),(1,2,'Double'),(2,3,'Triple')):
-  ttk.Radiobutton(boss_tab,text=label,variable=boss_health,value=value).grid(row=12,column=column,padx=12,pady=4,sticky='w')
+ for index,value,label in ((0,1,'Normal'),(1,1.5,'1.5×'),(2,2,'Double'),(3,3,'Triple')):
+  ttk.Radiobutton(boss_tab,text=label,variable=boss_health,value=value).grid(row=12+index//2,column=index%2,padx=12,pady=4,sticky='w')
  ttk.Checkbutton(boss_tab,text=NEITH_LABEL,variable=neith).grid(row=4,column=0,columnspan=3,sticky='w',padx=12,pady=4)
  neith_info=tk.StringVar(value=neith_status())
  neith.trace_add('write',lambda *_:neith_info.set(neith_status(neith.get())))

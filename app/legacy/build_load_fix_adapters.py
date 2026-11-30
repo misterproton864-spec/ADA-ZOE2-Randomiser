@@ -78,4 +78,16 @@ test=''' static void SelfTest(string folder) {
  }
 '''
 create('NephtisDialogueAdapter',0x1462ddcc6,bytes.fromhex('488b05839626fb'),body,test)
+body=''' public static byte[] BuildCave(long image,long cave) {
+  List<byte> b=new List<byte>();
+  Add(b,0x48,0x8b,0x05);b.AddRange(Rel32(image+0x1547350,cave+7));
+  // The SCX expression still needs an integer. Zero represents an absent
+  // Nephtis timer and leaves the host's positive dialogue thresholds unmet.
+  Add(b,0x9c,0x31,0xc9,0x48,0x85,0xc0,0x74,0x06,0x8b,0x88,0x58,0x1b,0,0,0x9d,0xe9);
+  b.AddRange(Rel32(image+Factory-ImageBase+Stolen.Length,cave+b.Count+4));return b.ToArray();
+ }
+'''
+reader_test=test.replace("nephtis-callback-cave.bin","nephtis-counter-cave.bin").replace(
+ "Nephtis dialogue callback guard","Nephtis dialogue counter guard")
+create('NephtisDialogueCounterAdapter',0x1462dc5e0,bytes.fromhex('488b0569ad26fb8b88581b0000'),body,reader_test)
 print('Prepared adapters; music mappings',len(mp))
