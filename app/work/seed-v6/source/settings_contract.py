@@ -5,14 +5,28 @@ from pathlib import Path
 from randomizer_settings import DEFAULT_WEIGHTS,DEFAULT_BOSSES,WEAPONS,enemy_weights,boss_selection,weapon_selection
 
 DEFAULTS=dict(boss_mode='shuffle_test',repeat_rule='no_repeat',enemy_percentages=DEFAULT_WEIGHTS,
- enabled_bosses=DEFAULT_BOSSES,enabled_subweapons=list(WEAPONS),include_viola_ai=False,
+ enabled_bosses=DEFAULT_BOSSES,enabled_subweapons=list(WEAPONS),include_viola_ai=True,
  include_neith_experimental=False,randomise_enemy_levels=False,randomise_music=True,
  randomise_ada=True,ada_mode='semi',enemy_density_multiplier=1,metatron_subweapon_chance_percent=20,
  randomise_boss_sequence=False,randomise_survival=False,randomise_extra_missions=False,
  enemy_health_multiplier=1,boss_health_multiplier=1,
- include_inhert_experimental=False,include_spider_experimental=False,include_mosquito_experimental=False,
+ include_inhert_experimental=True,include_spider_experimental=False,include_mosquito_experimental=False,
  valley_viper_test=False,ensure_mosquito_replacements=False)
 BOOLS=tuple(k for k,v in DEFAULTS.items() if type(v) is bool)
+PRESET_OVERRIDES = {
+    'Simple': dict(randomise_music=False, randomise_ada=False,
+                   enabled_subweapons=[], metatron_subweapon_chance_percent=0),
+    'Semi-Random': {},
+    'Chaotic': dict(randomise_enemy_levels=True, ada_mode='chaos',
+                    enemy_density_multiplier=1.5, enemy_health_multiplier=3,
+                    boss_health_multiplier=3, randomise_survival=True,
+                    randomise_extra_missions=True),
+}
+
+
+def preset_settings(name, repeat_rule):
+    """Return a preset while retaining the player's explicit boss repeat policy."""
+    return normalise(dict(PRESET_OVERRIDES[name], repeat_rule=repeat_rule))
 
 def normalise(value=None):
  if value is None:value={}
@@ -20,6 +34,10 @@ def normalise(value=None):
  unknown=set(value)-set(DEFAULTS)
  if unknown:raise ValueError('Unknown settings (nothing discarded): '+', '.join(sorted(unknown)))
  out=copy.deepcopy(DEFAULTS);out.update(copy.deepcopy(value))
+ if 'enabled_bosses' in value:
+  # Explicit pools from older profiles can omit the two experimental flags.
+  for flag in ('include_viola_ai','include_inhert_experimental'):
+   if flag not in value:out[flag]=False
  for name in BOOLS:
   if type(out[name]) is not bool:raise ValueError(name+' must be true or false')
  if out['ada_mode'] not in ('semi','chaos'):raise ValueError('ADA mode must be Semi-random or Chaos ADA')
@@ -45,16 +63,12 @@ def effective(value):
   applied.update(enabled_bosses=[],include_viola_ai=False,include_neith_experimental=False,include_inhert_experimental=False,valley_viper_test=False)
   if requested['randomise_boss_sequence']:
    blocked.append('Boss Sequence replacement requires the experimental boss shuffle profile.')
-  if requested['boss_health_multiplier']>1:
-   blocked.append('Boss health scaling currently requires boss shuffle so exact combat actor identities can be verified.')
  elif 'Inhert' in requested['enabled_bosses'] and not requested['include_inhert_experimental']:
   applied['enabled_bosses'].remove('Inhert')
   ignored.append(dict(setting='Inhert',reason='Opponent imports require the experimental Inhert opt-in; its original encounter is shuffled.'))
  if requested['randomise_boss_sequence']:
   if 'Inhert' not in requested['enabled_bosses'] or not requested['include_inhert_experimental']:
    blocked.append('Boss Sequence currently needs Inhert selected and its experimental opponent opt-in to preserve both native phases.')
-  if requested['repeat_rule']=='no_repeat':
-   blocked.append('Boss Sequence needs compatible-exhaustion repeats; there are more fights than distinct boss identities.')
  from boss_qualification import VIOLA,VIOLA_REASON
  # The explicit Viola checkbox now enables its native rescue variant for testing.
  if not requested['enabled_subweapons']:

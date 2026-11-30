@@ -10,10 +10,11 @@ from archive_tools import Archive,VAN,L,sha,strcode32
 from mixed_boss_catalog import payloads,catalog,assets
 from boss_variant_pool import variant_profiles
 from boss_spawn_contracts import decode_story_boss
-from boss_donor_initialisation import TABLE_COMMANDS,REGISTRATIONS
+from boss_donor_initialisation import TABLE_COMMANDS,REGISTRATIONS,donor_table,table_index_limit
 from scx_bytecode import instructions,native_calls,LENGTHS
 from scx_call_arguments import call_arguments
-from randomizer_settings import BOSSES
+from randomizer_settings import BOSSES,HIDDEN_AUMAAN,JEHUTY_VARIANTS
+from hidden_boss_sources import HIDDEN_AUMAAN_FACTORY,HIDDEN_JEHUTY_FACTORY
 
 VERSION=1
 STORY=('ca02','ba02','ba03','wn01','vc01','cy02','ef01','fr02','cs01','fa01','fr04g','am02')
@@ -28,7 +29,9 @@ SPECS={
  'Anubis 2':('Anubis','fr04g',{0xb7d9f1ad}),
  'Compressed-space Anubis':('Anubis','cs01',{0xef217f76}),
  'Fake Anubis':('Anubis','fa01',{0xfa106dc5}),
- 'Aumaan Anubis':('Anubis','am02',{0xef9a96d8})}
+ 'Aumaan Anubis':('Anubis','am02',{0xef9a96d8}),
+ HIDDEN_AUMAAN:('Anubis','ex02',{HIDDEN_AUMAAN_FACTORY}),
+ **dict.fromkeys(JEHUTY_VARIANTS,('Jehuty','ex03',{HIDDEN_JEHUTY_FACTORY}))}
 FACTORIES=set().union(*(s[2] for s in SPECS.values()))
 
 class BossValidationError(ValueError):pass
@@ -122,13 +125,30 @@ def load_context(package):
  original=pinned_input([VAN],STAGE_SHA)
  native_catalog.ORIGINAL=Path(original['path'])
  a=Archive(p/'STAGE.DAT');stock=Archive(native_catalog.ORIGINAL)
+ if 'hidden_boss_sources' in m:
+  from hidden_boss_sources import audit as audit_hidden_sources
+  need(m['hidden_boss_sources']==audit_hidden_sources(stock),'Hidden boss source metadata differs from the original archive')
+ if 'jehuty_frame_sources' in m:
+  from hidden_boss_sources import audit_jehuty_frames
+  need(m['jehuty_frame_sources']==audit_jehuty_frames(stock),'Jehuty source metadata differs from the original archive')
+ if 'hidden_jehuty_cpu_resources' in m:
+  from hidden_jehuty_variant import audit_resources
+  need(m['hidden_jehuty_cpu_resources']==audit_resources(stock),'Hidden Jehuty CPU resources differ from the original archive')
  from boss_test_profile import campaign_catalog
  _,_,profiles,sources,_,_,_=campaign_catalog('boss-spawn-validation-reference')
- variants=variant_profiles(stock,profiles,include_viola_ai=True);canonical={}
+ hidden_selected=HIDDEN_AUMAAN in m.get('settings',{}).get('enabled_bosses',[])
+ jehuty_selected=bool(set(m.get('settings',{}).get('enabled_bosses',[]))&set(JEHUTY_VARIANTS))
+ variants=variant_profiles(stock,profiles,include_viola_ai=True,include_hidden_aumaan=hidden_selected,
+                          include_jehuty=jehuty_selected);canonical={}
  for label,(identity,donor,commands) in SPECS.items():
+  if label==HIDDEN_AUMAAN and not hidden_selected:continue
+  if label in JEHUTY_VARIANTS and not jehuty_selected:continue
   if identity in variants:profile=next(x for x in variants[identity] if x['variant_label']==label)
   else:profile=profiles[donor]
   canonical[label]=dict(profile=profile,required=assets(stock,profile)[0])
+  if label==HIDDEN_AUMAAN:
+   from boss_sequence_rules import sound_packs
+   canonical[label]['sound_hashes']=[hashlib.sha256(data).hexdigest() for data in sound_packs(stock,donor)]
   if identity=='Nephtis' and m.get('settings',{}).get('boss_mode')=='shuffle_test':
    from boss_test_profile import nephtis_support_assets
    canonical[label]['required'].update(nephtis_support_assets(stock))
@@ -156,6 +176,21 @@ def validate_context(ctx):
  bystage={r['stage']:r for r in allrows};used=set();variant_bags={}
  selected=m.get('settings',{}).get('enabled_bosses')
  if selected is not None:need(set(selected)<=set(BOSSES) and bool(selected),'Invalid boss inclusion settings')
+ strict=test_profile and m['settings'].get('repeat_rule')=='no_repeat'
+ if strict:
+  from boss_test_profile import schedule
+  planned={row['stage']:row for row in schedule(m['seed'],selected,m['settings'].get('include_inhert_experimental',False),
+                                              m['settings'].get('valley_viper_test',False),'no_repeat')}
+  for row in story:
+   plan=planned[row['stage']]
+   expected=[plan['unique_variant']]
+   if 'clone2_unique_variant' in plan:expected.append(plan['clone2_unique_variant'])
+   actual=[site.get('replacement_variant',row['variant']) for site in row['sites']]
+   # Native Inhert's two phases form one encounter. Phobos has two bosses.
+   if row['stage']!='am01g':actual=list(dict.fromkeys(actual))
+   need(actual==expected and row['variant']==expected[0] and
+        all(row.get(key)==value for key,value in plan.items()),
+        row['stage']+': no-repeat boss form differs from seeded allocation')
  for r in story:
   stage=r['stage'];identity=r.get('identity');allowed={'Ardjet','Nephtis','Anubis','Vic Viper'}
   if stage=='fr02':allowed.add('Inhert')
@@ -167,19 +202,22 @@ def validate_context(ctx):
   need(identity in allowed,stage+': incompatible boss identity')
   need(set(r.get('compatible',[]))==allowed,stage+': compatibility list disagrees with policy')
   need(r==bystage[stage],stage+': boss map and manifest disagree')
-  remaining=allowed-used;reset=not remaining
-  if reset:used-=allowed;remaining=allowed
-  need(identity in remaining and r.get('compatible_bag_reset')==reset,stage+': identity repeated before compatible pool exhaustion')
-  used.add(identity)
+  if not strict:
+   remaining=allowed-used;reset=not remaining
+   if reset:used-=allowed;remaining=allowed
+   need(identity in remaining and r.get('compatible_bag_reset')==reset,stage+': identity repeated before compatible pool exhaustion')
+   used.add(identity)
   label=r.get('variant');need(label in SPECS and SPECS[label][0]==identity,stage+': boss variant and identity disagree')
-  if identity in ('Ardjet','Anubis'):
+  if identity in ('Ardjet','Anubis','Jehuty'):
    pool={k for k,v in SPECS.items() if v[0]==identity}
+   if not test_profile:pool.discard(HIDDEN_AUMAAN)
    if selected is not None:pool &= set(selected)
    if m.get('settings',{}).get('include_viola_ai') is False:pool.discard('Viola AI (full rescue fight)')
    need(label in pool,stage+': disabled experimental boss variant')
-   bag=variant_bags.setdefault(identity,set())
-   if bag==pool:bag.clear()
-   need(label not in bag,stage+': variant repeated before variant pool exhaustion');bag.add(label)
+   if not strict:
+    bag=variant_bags.setdefault(identity,set())
+    if pool<=bag:bag.difference_update(pool)
+    need(label not in bag,stage+': variant repeated before variant pool exhaustion');bag.add(label)
  if test_profile:
   from arena_runtime_support import verify as verify_reach
   verify_reach(p,m)
@@ -195,8 +233,15 @@ def validate_context(ctx):
   stage=r['stage'];label=r.get('variant',r.get('destination_boss'))
   if label=='Bahram Anubis':label='Anubis 1'
   need(label in SPECS,stage+': unknown boss variant')
+  need(label in ctx['canonical'],stage+': boss variant unavailable')
   identity,donor,commands=SPECS[label]
   need(r.get('destination_encounter')==donor,stage+': variant has wrong native donor')
+  if label==HIDDEN_AUMAAN:
+   sound=r.get('sound_pack_import') or {}
+   hashes=ctx['canonical'][label]['sound_hashes']
+   need(r.get('assets',{}).get('donor')==donor and bool(hashes) and
+        sound.get('donor')==donor and sound.get('source_sha256')==hashes and sound.get('added')==len(hashes),
+        stage+': hidden Aumaan resources or sound provenance differs from ex02')
   resources=ctx['resources'].get(stage,{});originals=ctx['originals'].get(stage,{})
   name=r.get('file');need(name in resources and name in originals,stage+': spawn script missing')
   b=resources[name];native=originals[name];main=list(instructions(native));native_bounds={q for q,op,raw in main if op not in (0x8c,0x8d,0x8e)}
@@ -307,12 +352,30 @@ def validate_context(ctx):
     need(len(spawns)==1,stage+': phase must contain exactly one supported boss spawn')
     off,cmd=spawns[0]
     need(cmd in commands and cmd==int(phase['command'],16),stage+': wrong actual boss factory')
-    frag=b[start:end]+b'\x8e';args=call_arguments(frag,off-start);decoded=contract(args,cmd)
+    frag=b[start:end]+b'\x8e';args=call_arguments(frag,off-start)
+    hidden_factory=cmd in (HIDDEN_AUMAAN_FACTORY,HIDDEN_JEHUTY_FACTORY)
+    if hidden_factory:
+     donor_profile=ctx['canonical'][site_label]['profile']['templates'][0]
+     spec=donor_profile['contract']
+     need(len(args)==12 and args[0]['kind']==0xc0
+          and args[1]['value']==spec['mode'] and args[1]['kind']==0xc0 and args[-1]['kind']==0xc5,
+          stage+': invalid hidden boss mode or argument frame')
+     need(signature(args[5:6]+args[7:11])==[(0xc1,0),(0xc1,0),
+          (0xc0,spec['native_hp_argument']),(0xc0,spec['native_spawn_parameter']),(int(spec['completion_option'],16),None)],
+          stage+': hidden boss pitch, roll, HP or alternate completion option differs')
+    else:decoded=contract(args,cmd)
     need(args[0]['value']==phase['actor_id'] and (index!=0 or phase['actor_id']==source_id),stage+': boss actor identity mismatch')
     need(phase['actor_id'] not in phase_ids,stage+': duplicate actor identity within replacement chain');phase_ids.add(phase['actor_id'])
-    cfirst=1 if cmd==0x7fed7b0b else 2;actual_coords=args[cfirst:cfirst+4]
+    cfirst=1 if cmd==0x7fed7b0b else 2
+    actual_coords=args[2:5]+args[6:7] if hidden_factory else args[cfirst:cfirst+4]
     need(signature(actual_coords)==signature(coords),stage+': actual spawn coordinates differ from source')
-    need(actual_coords[0]['offset'] is not None and actual_coords[-1]['offset'] is not None and frag[actual_coords[0]['offset']-3:actual_coords[-1]['offset']+4]==expression,stage+': altered dynamic coordinate expression')
+    if hidden_factory:
+     p=actual_coords[0]['offset'];heading=actual_coords[-1]['offset']
+     need(p is not None and heading is not None and
+          frag[p-3:heading-10]+frag[heading-3:heading+4]==expression,
+          stage+': hidden boss host position and heading differ')
+    else:
+     need(actual_coords[0]['offset'] is not None and actual_coords[-1]['offset'] is not None and frag[actual_coords[0]['offset']-3:actual_coords[-1]['offset']+4]==expression,stage+': altered dynamic coordinate expression')
     for arg in actual_coords:
      if arg['kind']==0xc1 and arg['value'] is not None:need(math.isfinite(struct.unpack('<f',struct.pack('<I',arg['value']))[0]),stage+': nonfinite spawn coordinate')
     expected=phases[index+1]['entry'] if index+1<len(phases) else (site.get('viola_callbacks',{}).get('success_callback') if site_label=='Viola AI (full rescue fight)' else bridge)
@@ -339,10 +402,16 @@ def validate_context(ctx):
        need(vc.get('player_setup_entry')==start and vc.get('player_setup_command')=='23aa5aa0' and vc.get('player_setup_once_per_script') is True,stage+': Viola AI player setup metadata differs')
       for key,command in (('mid_callback',0xd1f9be9f),('resume_callback',0xffe438ce),('failure_callback',0x144505ad),('finish_failure_callback',0x90dfcb93)):
        vc_rows=procedure(b,vc[key]);need(any(op==0x88 and int.from_bytes(raw[1:],'little')==command for q,op,raw in vc_rows),stage+': Viola AI control flow incomplete')
-      for key,command,expected_args in (('mid_callback',0xd1f9be9f,[(0xc5,vc['resume_callback'])]),('failure_callback',0xffcc3307,[(0xc0,0)]*4+[(0xc0,500),(0xc5,vc['finish_failure_callback'])])):
+      from scx_completion_initialisation import FADE_CREATE,FADE_USE
+      for key,command,expected_args in (('mid_callback',0xd1f9be9f,[(0xc5,vc['resume_callback'])]),('failure_callback',FADE_USE,[(0xc0,0)]*4+[(0xc0,500),(0xc5,vc['finish_failure_callback'])])):
        vc_rows=procedure(b,vc[key]);start_vc=vc[key];end_vc=vc_rows[-1][0]+1;frag_vc=b[start_vc:end_vc]+b'\x8e'
        matches=[q for q,h in native_calls(frag_vc) if h==command]
        need(len(matches)==1 and signature(call_arguments(frag_vc,matches[0]))==expected_args,stage+': Viola AI resume/failure callback chain broken')
+       if key=='failure_callback':
+        failure_calls=list(native_calls(frag_vc))
+        need([h for _,h in failure_calls]==[FADE_CREATE,0x144505ad,FADE_USE] and
+             signature(call_arguments(frag_vc,failure_calls[0][0]))==[(0xc0,0)]*4,
+             stage+': Viola AI failure must initialize its fade before game over')
     if cmd in (0xdfedfdb4,0xbfd9f8ec) and stage not in ('fr02','vs_fr02'):need(decoded['variant']==0,stage+': foreign Inhert must use phase 1')
     if cmd==0xffff367b:need(decoded['phase']==3 and decoded['script_callback']==expected,stage+': Nephtis combat mode/callback invalid')
     if cmd==0xef9a96d8:need(decoded['source_option']['value']==0,stage+': cinematic Aumaan variant cannot replace combat')
@@ -350,7 +419,11 @@ def validate_context(ctx):
      setups=[q for q,h in calls if h==command and q<off]
      need(len(setups)==1,stage+': boss damage-table setup missing or duplicated')
      table=call_arguments(frag,setups[0]-start)
-     need(table and len(table)%3==0 and len({table[i+1]['value'] for i in range(0,len(table),3)})==len(table)//3 and all(table[i]['kind']==0xd3 and table[i+1]['kind']==0xc0 and table[i+2]['kind']==0xc0 and 0<=table[i+1]['value']<76 and 0<=table[i+2]['value']<=32767 for i in range(0,len(table),3)),stage+': invalid boss damage table')
+     need(table and len(table)%3==0 and len({table[i+1]['value'] for i in range(0,len(table),3)})==len(table)//3 and all(table[i]['kind']==0xd3 and table[i+1]['kind']==0xc0 and table[i+2]['kind']==0xc0 and 0<=table[i+1]['value']<table_index_limit(cmd) and 0<=table[i+2]['value']<=32767 for i in range(0,len(table),3)),stage+': invalid boss damage table')
+     if cmd==HIDDEN_AUMAAN_FACTORY:
+      original_table,_=donor_table(donor_profile['data'],cmd)
+      need(frag.startswith(original_table) and [h for _,h in calls]==[command,cmd],
+           stage+': hidden Aumaan damage table differs from ex02')
     if cmd in REGISTRATIONS:
      need(any(h==REGISTRATIONS[cmd] and q<off for q,h in calls),stage+': boss actor registration missing')
     if cmd==0xef9a96d8:need(any(h==0x019506a4 and q<off for q,h in calls),stage+': Aumaan actor registration missing')

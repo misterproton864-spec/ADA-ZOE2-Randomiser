@@ -8,6 +8,7 @@ from boss_spawn_contracts import (decode_story_boss,NEPHTIS_STORY,ARDJET_STORY,
  VIC_VIPER_STORY,INHERT_STORY,ANUBIS_STORY,LATE_ANUBIS_STORY)
 from scx_bytecode import instructions
 from scx_first_boss_handoff import literal,native,procedure,NEPHTIS_CONFIG,TRANSITION_EFFECT
+from hidden_boss_sources import HIDDEN_AUMAAN_FACTORY,HIDDEN_JEHUTY_FACTORY
 
 def completion(contract):
  if 'script_callback' in contract:return contract['script_callback']
@@ -19,10 +20,22 @@ def coordinates(contract,command):
 
 def emit_spawn(command,template,identity,coords,callback,noop,arena_bounds=None,viola_callbacks=None):
  """Only supported literal/native option frames; no donor script pointers escape."""
- c=decode_story_boss(template['data'],template['offset'],command)
  from boss_donor_initialisation import donor_table,REGISTRATIONS
  table_setup,_=donor_table(template['data'],command)
  if arena_bounds is not None and command not in INHERT_STORY:raise ValueError('Inhert bounds cannot be applied to another boss factory')
+ if command in (HIDDEN_AUMAAN_FACTORY,HIDDEN_JEHUTY_FACTORY):
+  # Preserve the host XYZ expression, including the computed Phobos Y.
+  # The two extra rotation arguments in the hidden factory are zero.
+  if not isinstance(coords,bytes) or coords[-7:-4] not in (b'\x80\xb0\xc0',b'\x80\xb0\xc1'):
+   raise ValueError('Hidden boss host heading is not a single literal')
+  source=template['contract']
+  zero=literal(0xc1,0)
+  prefix=literal(0xc0,identity)+literal(0xc0,source['mode'])
+  transform=coords[:-7]+zero+coords[-7:]+zero
+  tail=literal(0xc0,source['native_hp_argument'])+literal(0xc0,source['native_spawn_parameter'])
+  option=b'\xe2' if command==HIDDEN_AUMAAN_FACTORY else b'\xdf'
+  return table_setup+prefix+transform+tail+option+literal(0xc5,callback)+b'\x84\x0c\x88'+struct.pack('<I',command)
+ c=decode_story_boss(template['data'],template['offset'],command)
  xyz=[coords] if isinstance(coords,bytes) else [literal(a['kind'],a['value']) for a in coords]
  def spawn(args):
   argc=len(args)+(3 if isinstance(coords,bytes) else 0)

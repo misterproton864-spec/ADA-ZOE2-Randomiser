@@ -5,12 +5,12 @@ import struct
 from mixed_boss_catalog import payloads,assets
 from boss_test_profile import (campaign_catalog,nephtis_support_assets,
     BA02_INHERT_BOUNDS,BA02_SOURCE_POSITION,CS01_INHERT_BOUNDS,CS01_SOURCE_POSITION)
-from boss_variant_pool import variant_profiles,choose_profile
+from boss_variant_pool import variant_profiles,choose_profile,unique_assignments
 from boss_handoff import append_mixed_handoff
 from boss_spawn_contracts import (NEPHTIS_STORY,ARDJET_STORY,VIC_VIPER_STORY,
                                   INHERT_STORY,ANUBIS_STORY,LATE_ANUBIS_STORY,decode_story_boss)
 from scx_bytecode import native_calls
-from randomizer_settings import BOSSES
+from randomizer_settings import BOSSES,HIDDEN_AUMAAN,JEHUTY_VARIANTS
 from nephtis_encounter_support import pole_wrapper,actor_ids
 from nephtis_arena_limits import apply as disable_arena_limits
 
@@ -18,8 +18,8 @@ STAGES=('vs_am02','vs_cs01','vs_ef02','vs_ef01','vs_vc01','vs_cy02','vs_wn01','v
 PROTECTED=('vs_af02','vs_fr02')
 FACTORIES={NEPHTIS_STORY,ARDJET_STORY,VIC_VIPER_STORY,*INHERT_STORY,*ANUBIS_STORY,*LATE_ANUBIS_STORY}
 NATIVE={'vs_wn01':'Vic Viper','vs_vc01':'Nephtis','vs_ef01':'Nephtis',
-        'vs_cs01':'Anubis','vs_ba02':'Nephtis','vs_cy02':'Nephtis',
-        'vs_ef02':'Ardjet','vs_am02':'Anubis'}
+        'vs_cs01':'Compressed-space Anubis','vs_ba02':'Nephtis','vs_cy02':'Nephtis',
+        'vs_ef02':'Viola AI (full rescue fight)','vs_am02':'Aumaan Anubis'}
 
 
 def sound_packs(archive,stage):
@@ -31,17 +31,28 @@ def sound_packs(archive,stage):
     return result
 
 
-def allocation(seed,settings,profiles,variants,stages=STAGES,native=None,require_sequence=True):
+def allocation(seed,settings,profiles,variants,stages=STAGES,native=None,require_sequence=True,*,native_form_only=True):
     if native is None:native=NATIVE
     selected=set(settings['enabled_bosses'])
     if require_sequence and ('Inhert' not in selected or not settings.get('include_inhert_experimental')):
         raise ValueError('Boss Sequence requires selected experimental Inhert while its native two-phase encounter is retained')
-    identities={BOSSES[name] for name in selected}
-    if require_sequence and settings.get('repeat_rule','no_repeat')=='no_repeat' and len(identities)<len(stages)+1:
-        raise ValueError('Boss Sequence cannot satisfy no-repeat with this many distinct identities')
+    if native_form_only:
+        pools={stage:selected-{native[stage]} for stage in stages}
+    else:
+        pools={stage:{name for name in selected if BOSSES[name]!=BOSSES[native[stage]]}
+               for stage in stages}
+    if settings.get('repeat_rule','no_repeat')=='no_repeat':
+        planned=unique_assignments(seed+'/boss-sequence',pools,('Inhert',) if require_sequence else ())
+        rows=[]
+        for stage in stages:
+            form=planned[stage]
+            choice=dict(stage=stage,identity=BOSSES[form],compatible=sorted({BOSSES[name] for name in pools[stage]}),
+                        compatible_bag_reset=False,unique_variant=form)
+            rows.append((choice,choose_profile(seed,choice,profiles,variants)))
+        return rows
     used={'Inhert'} if require_sequence else set();variant_used={};rows=[]
     for stage in stages:
-        allowed=identities-{native[stage]}
+        allowed={BOSSES[name] for name in pools[stage]}
         if not allowed:raise ValueError('No non-native Boss Sequence opponent for '+stage)
         remaining=allowed-used;reset=not remaining
         if reset:used-=allowed;remaining=allowed
@@ -49,21 +60,26 @@ def allocation(seed,settings,profiles,variants,stages=STAGES,native=None,require
             (seed+'\0boss-sequence\0'+stage+'\0'+name).encode()).digest())
         used.add(identity)
         choice=dict(stage=stage,identity=identity,compatible=sorted(allowed),compatible_bag_reset=reset)
-        profile=choose_profile(seed,choice,profiles,variants,variant_used)
+        stage_variants={key:[row for row in values if row['variant_label'] in pools[stage]]
+                        for key,values in variants.items()}
+        profile=choose_profile(seed,choice,profiles,stage_variants,variant_used)
         if profile.get('variant_label',profile['boss']) not in selected:
             raise ValueError('Boss Sequence selected a disabled variant')
         rows.append((choice,profile))
     return rows
 
 
-def build(seed,stock,settings,stages=STAGES,native=None,require_sequence=True):
+def build(seed,stock,settings,stages=STAGES,native=None,require_sequence=True,*,native_form_only=True):
     import mixed_boss_catalog
     mixed_boss_catalog.ORIGINAL=stock.path
     _,_,profiles,_,_,_,_=campaign_catalog(seed)
-    variants=variant_profiles(stock,profiles,include_viola_ai=settings['include_viola_ai'])
+    variants=variant_profiles(stock,profiles,include_viola_ai=settings['include_viola_ai'],
+                              include_hidden_aumaan=HIDDEN_AUMAAN in settings['enabled_bosses'],
+                              include_jehuty=bool(set(settings['enabled_bosses'])&set(JEHUTY_VARIANTS)))
     variants={identity:[p for p in values if p['variant_label'] in settings['enabled_bosses']]
               for identity,values in variants.items()}
-    options=allocation(seed,settings,profiles,variants,stages,native,require_sequence)
+    options=allocation(seed,settings,profiles,variants,stages,native,require_sequence,
+                       native_form_only=native_form_only)
     native=payloads(stock,'vs_fr02')
     inhert=[(name,at) for name,data in native.items() if name.endswith('.scx')
             for at,command in native_calls(data) if command in INHERT_STORY]

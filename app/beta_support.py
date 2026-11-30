@@ -99,7 +99,7 @@ def export_report(destination,current=None):
             if not captures.is_dir() or not captures.resolve().is_relative_to(p):continue
             for folder in sorted((f for f in captures.iterdir() if f.is_dir() and not f.is_symlink() and f.resolve().is_relative_to(p)),key=lambda f:f.stat().st_mtime,reverse=True)[:2]:
                 selected=[f for f in folder.glob('recent-*.json') if not f.is_symlink() and f.resolve().is_relative_to(p)]
-                selected += [folder/n for n in ['viola-deletion-events.jsonl','stage-observations.jsonl'] if (folder/n).is_file() and (folder/n).resolve().is_relative_to(p)]
+                selected += [folder/n for n in ['viola-deletion-events.jsonl','stage-observations.jsonl','jehuty-combat.jsonl'] if (folder/n).is_file() and (folder/n).resolve().is_relative_to(p)]
                 files.extend((f,'captures/'+folder.name+'/'+f.name) for f in selected)
     prefs=pp.STATE/'preferences.json'
     if prefs.exists():files.append((prefs,'preferences.json'))

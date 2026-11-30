@@ -86,6 +86,7 @@ def verify(package):
             'Health multiplier report differs from requested settings')
     require(health['enabled']==(settings['enemy_health_multiplier']>1 or settings['boss_health_multiplier']>1),
             'Health helper enablement differs')
+    original=resolve_stage(VAN);a=Archive(p/'STAGE.DAT');stock=Archive(original['path'])
     if health['enabled']:
         expected_helpers.add(HEALTH_HELPER)
         require(sha(p/health['target_file'])==health['target_sha256'] and
@@ -100,13 +101,42 @@ def verify(package):
     else:
         require(not contract['applied']['include_viola_ai'],'Experimental boss selected in native profile')
         require(read(p/'boss-mapping.json')==[] and m['boss_changes']==[],'Boss replacement present in native profile')
+    from hidden_jehuty_variant import (plan as plan_hidden_jehuty, runtime_stages as jehuty_stages,
+                                      HELPER as JEHUTY_HELPER, ATTACK_POLICY)
+    assignment=m.get('hidden_jehuty_assignment')
+    selected_runtime=m.get('jehuty_runtime_stages')
+    attack_policy=m.get('jehuty_attack_policy')
+    require(attack_policy is None or (attack_policy==ATTACK_POLICY and selected_runtime),
+            'Unsupported Jehuty attack policy')
+    if selected_runtime or (assignment and assignment['helper']):expected_helpers.add(JEHUTY_HELPER)
+    if selected_runtime is not None:
+        side=m.get('side_modes') or {}
+        sequence=(side.get('boss_sequence') or {}).get('encounters',[])
+        extra=(side.get('extra_missions') or {}).get('boss_battle')
+        require(selected_runtime==jehuty_stages(assignment,list(boss_rows.values())+sequence+([extra] if extra else []),
+                                                 all_frames=attack_policy is not None),
+                'Jehuty runtime arena choices differ from the boss mapping')
     require({h['file'] for h in m['runtime_helpers']}==expected_helpers and len(m['runtime_helpers'])==len(expected_helpers),'Unexpected runtime gameplay/boss helper')
     if health['enabled']:
         side=read(p/'side-modes.json');side_bosses=[]
         if side['boss_sequence']:side_bosses.extend(side['boss_sequence']['encounters'])
         if side['extra_missions'] and side['extra_missions'].get('boss_battle'):
             side_bosses.append(side['extra_missions']['boss_battle'])
-        expected=health_targets(read(p/'boss-mapping.json')+side_bosses)
+        hidden_aumaan=health.get('hidden_aumaan',False)
+        if 'hidden_aumaan' in health:
+            require(hidden_aumaan is (settings['boss_health_multiplier']>1),
+                    'Hidden Aumaan HP scaling differs from the requested multiplier')
+        special_bosses=health.get('native_special_bosses',False)
+        if 'native_special_bosses' in health:
+            require(special_bosses is (settings['boss_health_multiplier']>1),
+                    'Special boss HP scaling differs from the requested multiplier')
+        opts={}
+        target_format=health.get('target_format')
+        if target_format in (2,3):
+            native_story=not test and settings['boss_health_multiplier']>1
+            require(health['native_boss_mode_supported']==native_story,'Native boss HP scaling scope differs')
+            opts=dict(stock=stock,native_story=native_story,native_side=target_format==3)
+        expected=health_targets(read(p/'boss-mapping.json')+side_bosses,hidden_aumaan,special_bosses,**opts)
         require((p/health['target_file']).read_text(encoding='utf-8')==
                 ''.join('{}\t{}\n'.format(stage,ident) for stage,ident in expected)
                 and health['target_count']==len(expected),
@@ -116,7 +146,16 @@ def verify(package):
         verify_reach(p,m)
         from viper_runtime_support import verify as verify_viper
         verify_viper(p,m)
-    original=resolve_stage(VAN);a=Archive(p/'STAGE.DAT');stock=Archive(original['path'])
+    hidden_jehuty,hidden_imports=plan_hidden_jehuty(stock,m['seed'],contract['applied'])
+    require(hidden_jehuty==assignment,'Hidden Jehuty assignment differs from seed selection')
+    if hidden_jehuty:
+        if hidden_jehuty['helper']:
+            helper=hidden_jehuty['helper']
+            expected=next(r['sha256'] for r in m['runtime_helpers'] if r['file']==helper)
+            require(sha(p/'runtime'/helper)==expected,'Hidden Jehuty runtime differs')
+        for target,donor in hidden_jehuty['resources']['atlas_aliases'].items():
+            require(all(m['atlas_aliases'][label].get(target)==donor for label in ('main','small')),
+                    'Hidden Jehuty texture alias differs')
     from enemy_density import verify as verify_density
     strip_density=verify_density(stock,a,m)
     require(sha(a.path)==m['patched_sha256'],'Archive hash differs')
@@ -172,6 +211,8 @@ def verify(package):
         oldfiles=payloads(stock,stage)
         boss=boss_rows.get(stage)
         declared={r['name']:r['sha256'] for r in boss['assets']['files']} if boss else {}
+        hidden_assets=bool(hidden_imports and stage==hidden_jehuty['stage'])
+        if hidden_assets:declared={name:hashlib.sha256(data).hexdigest() for name,data in hidden_imports.items()}
         opening_command=None
         ship_expected=None
         if stage=='ba01':
@@ -185,14 +226,14 @@ def verify(package):
             require(opening[stage]['target']==typ and opening[stage]['donor']==donor
                     and opening[stage]['manager_command']==opening_command and opening[stage]['files']==declared,
                     'Opening imports differ from pinned compatible donor')
-        if boss or stage in OPENING_STAGES or ship_expected is not None:require(set(payloads(a,stage))==set(oldfiles)|set(declared),'Unexpected imported resources: '+stage)
+        if boss or stage in OPENING_STAGES or ship_expected is not None or hidden_assets:require(set(payloads(a,stage))==set(oldfiles)|set(declared),'Unexpected imported resources: '+stage)
         native_pool={MANAGER_TYPES[h] for n,b in oldfiles.items() if n.endswith('.scx') for _,h in native_calls(b) if h in MANAGER_TYPES}&REGULAR_TYPES
         native_pools[stage]=native_pool
         if stage in OPENING_STAGES:native_pool=native_pool|{typ};native_pools[stage]=native_pool
         if ship_expected is not None:native_pool=native_pool|{41,42};native_pools[stage]=native_pool
         for og,ng in zip(old_groups,new_groups):
             require(og['folder']==ng['folder'],'Resource group folder differs: '+stage)
-            mutable=(boss or stage in OPENING_STAGES or ship_expected is not None) and og['folder'] in ('cache','nocache')
+            mutable=(boss or stage in OPENING_STAGES or ship_expected is not None or hidden_assets) and og['folder'] in ('cache','nocache')
             sound_contract=boss.get('sound_pack_import') if boss and og['folder']=='sound' else None
             appended_sound=sound_contract['source_sha256'] if sound_contract and sound_contract['added'] else []
             old_names={f['name']:f for f in og['files']}
@@ -247,6 +288,9 @@ def verify(package):
                     allowed=set()
                     from nephtis_arena_limits import verify_prefix
                     allowed.update(verify_prefix(stage,name,before,after,boss.get('arena_limits')))
+                    if 'inhert_visibility' in boss:
+                        from inhert_arena_visibility import verify_prefix as verify_fog
+                        allowed.update(verify_fog(stage,name,before,after,boss['sites'],boss['inhert_visibility']))
                     for row in boss.get('source_visual_overrides',[])+boss.get('source_registration_overrides',[])+boss.get('source_rescue_overrides',[]):allowed.update(range(row['offset'],row['offset']+5))
                     for site in boss['sites']:allowed.update(range(site['source_call'],site['source_call']+5))
                     require(len(after)>=len(expected) and all(x==after[i] or i in allowed for i,x in enumerate(expected)), 'Unrelated native boss script prefix changed: '+stage)

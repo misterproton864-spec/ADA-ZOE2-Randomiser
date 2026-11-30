@@ -20,9 +20,21 @@ def sec(a,s):
  with a.path.open('rb') as f:f.seek(a.stages[s]);return f.read(end-a.stages[s])
 def write_archive(a,blocks,out):
  stages=sorted(a.stages,key=a.stages.get);offsets={}
+ ends=[a.stages[s] for s in stages[1:]]+[a.size]
  with a.path.open('rb') as f,Path(out).open('xb') as o:
   o.write(f.read(a.stages[stages[0]]))
-  for s in stages:offsets[s]=o.tell();o.write(blocks[s] if s in blocks else sec(a,s))
+  for s,end in zip(stages,ends):
+   offsets[s]=o.tell()
+   if s in blocks:
+    o.write(blocks[s])
+    continue
+   f.seek(a.stages[s])
+   remaining=end-a.stages[s]
+   while remaining:
+    chunk=f.read(min(remaining,4*1024*1024))
+    if not chunk:raise ValueError('Truncated original section: '+s)
+    o.write(chunk)
+    remaining-=len(chunk)
   f.seek(4);table=bytearray(xor_words(f.read(12+20*len(stages)),a.seed,a.seed^0xf0f0))
   for i in range(len(stages)):
    p=12+20*i;s=table[p:p+16].split(b'\0')[0].decode();assert offsets[s]%2048==0

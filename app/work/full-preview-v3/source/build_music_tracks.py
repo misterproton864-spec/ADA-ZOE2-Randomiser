@@ -34,7 +34,8 @@ def build():
   for group in archive.groups(stage):
    if group['folder']=='sound':
     for f in group['files']:bank_stages[(group['location']+f['offset'])//2048].add(stage)
- bosses={'ca02','ba02','ba03','wn01','cy02','vc01','ef01','ef02','ef02g','fr02','cs01','fa01','am01g','am02','fr04','fr04g','af02'}
+ bosses={'ca02','ba02','ba03','wn01','cy02','vc01','ef01','ef02','ef02g','fr02','cs01','fa01','am01g','am02','fr04','fr04g','af02',
+         'ex02','ex03'}  # Hidden Aumaan Anubis and Naked Jehuty use the same Play/State boundary.
  regular=set(r['stage'] for r in json.loads((ROOT/'Full-Preview-v3/manifest.json').read_text())['enemy_changes'])|{'tr02','vc03','ef03'}
  families={};ineligible=[]
  # Preserve title/hangar, special callbacks and native aliases. Alias pairs

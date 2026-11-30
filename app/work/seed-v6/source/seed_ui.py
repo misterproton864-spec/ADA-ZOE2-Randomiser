@@ -7,9 +7,9 @@ from tkinter import ttk, messagebox, filedialog
 from boss_install_guard import console_python
 from install_state import read, commit, save
 from build_info import BUILD_ID, VERSION
-from settings_contract import normalise,effective,save_profile,load_profile
+from settings_contract import DEFAULTS,normalise,effective,save_profile,load_profile,PRESET_OVERRIDES,preset_settings
 from attachment_state import inspect as inspect_attachment
-from randomizer_settings import ENEMIES,DEFAULT_WEIGHTS,LOCKED_ENEMIES,BOSSES,DEFAULT_BOSSES,WEAPONS,enemy_weights,boss_selection,weapon_selection
+from randomizer_settings import ENEMIES,DEFAULT_WEIGHTS,LOCKED_ENEMIES,BOSSES,DEFAULT_BOSSES,WEAPONS,HIDDEN_AUMAAN,JEHUTY_VARIANTS,enemy_weights,boss_selection,weapon_selection
 from experimental_bosses import NEITH_LABEL,neith_selection,neith_status,neith_readiness,require_neith_available
 ROOT=_portable.STATE
 BUILD_ROOT=Path(str(_portable.BUILD_ROOT))
@@ -21,12 +21,12 @@ def main():
  seed=tk.StringVar(value='zoe2-'+secrets.token_hex(8));status=tk.StringVar(value='Portable beta: choose settings, Build, then Apply. New changes need gameplay testing.')
  preview_mode=(ROOT/'tester-preview.json').is_file()
  if preview_mode:status.set('Tester controls preview • Game builds, installation and helpers are unavailable. Neith original-AI port is in progress.')
- viola=tk.BooleanVar(value=False)
+ viola=tk.BooleanVar(value=DEFAULTS['include_viola_ai'])
  neith=tk.BooleanVar(value=False)
  levels=tk.BooleanVar(value=False)
  native_bosses=tk.BooleanVar(value=False)
  music=tk.BooleanVar(value=True);ada=tk.BooleanVar(value=True);chance=tk.IntVar(value=20)
- inhert=tk.BooleanVar(value=False);spider=tk.BooleanVar(value=False);mosquito=tk.BooleanVar(value=False)
+ inhert=tk.BooleanVar(value=DEFAULTS['include_inhert_experimental']);spider=tk.BooleanVar(value=False);mosquito=tk.BooleanVar(value=False)
  valley=tk.BooleanVar(value=False);ensure_mosquito=tk.BooleanVar(value=False)
  repeats=tk.BooleanVar(value=False)
  sequence=tk.BooleanVar(value=False);survival=tk.BooleanVar(value=False);extra=tk.BooleanVar(value=False)
@@ -60,13 +60,32 @@ def main():
  try:
   if (ROOT/'preferences.json').is_file():set_settings(load_profile(ROOT/'preferences.json'))
   elif current and (current/'randomisation-settings.json').is_file():
-   legacy=read(current/'randomisation-settings.json');legacy['repeat_rule']='no_repeat';set_settings(legacy)
+   set_settings(read(current/'randomisation-settings.json'))
  except (OSError,ValueError,KeyError) as ex:status.set('Saved settings could not be loaded: '+str(ex))
  ttk.Label(app,text='ZOE2 Randomiser',font=('Segoe UI',19)).pack(pady=(15,6))
  ttk.Label(app,text='Boss shuffle available: registration/proximity fixes; Inhert and Viola AI experimental. Live testing required.').pack()
  if preview_mode:ttk.Label(app,text='CONTROLS PREVIEW — no playable Neith fight or game installation is included').pack()
  line=ttk.Frame(app);line.pack(fill='x',padx=20,pady=14)
  ttk.Label(line,text='Seed:').pack(side='left');ttk.Entry(line,textvariable=seed,width=64).pack(side='left',padx=10)
+ preset=tk.StringVar(value='Custom')
+ ttk.Label(line,text='Preset').pack(side='left',padx=(12,4))
+ preset_picker=ttk.Combobox(line,textvariable=preset,values=(*PRESET_OVERRIDES,'Custom'),
+                            state='readonly',width=15)
+ preset_picker.pack(side='left')
+ def select_preset(_event):
+  name=preset.get()
+  if name=='Custom':return
+  repeat_rule='compatible_exhaustion' if repeats.get() else 'no_repeat'
+  set_settings(preset_settings(name,repeat_rule))
+  preset.set(name)
+  status.set(f'{name} preset selected. Edits switch the preset to Custom.')
+ preset_picker.bind('<<ComboboxSelected>>',select_preset)
+ def mark_custom(*_):
+  if preset.get()!='Custom':preset.set('Custom')
+ for setting in (ada_mode,density,viola,neith,levels,native_bosses,music,ada,chance,inhert,spider,
+                 mosquito,valley,ensure_mosquito,repeats,sequence,survival,extra,enemy_health,
+                 boss_health,*weights.values(),*bosses.values(),*weapons.values()):
+  setting.trace_add('write',mark_custom)
  ttk.Checkbutton(app,text='Optional: keep every boss original instead of boss shuffle',variable=native_bosses).pack()
  tabs=ttk.Notebook(app);tabs.pack(fill='x',padx=20,pady=6)
  enemy_tab=ttk.Frame(tabs);boss_tab=ttk.Frame(tabs);weapon_tab=ttk.Frame(tabs);audio_tab=ttk.Frame(tabs)
@@ -108,12 +127,17 @@ def main():
  for column,value,label in ((1,1,'Normal'),(2,2,'Double'),(3,3,'Triple')):
   ttk.Radiobutton(enemy_tab,text=label,variable=enemy_health,value=value).grid(row=12,column=column,pady=5,sticky='w')
  ttk.Label(enemy_tab,text='Health choices take effect after Attach at the game main menu.').grid(row=13,column=0,columnspan=8,padx=10,pady=3,sticky='w')
- for index,(name,value) in enumerate(bosses.items()):ttk.Checkbutton(boss_tab,text='Inhert (requires experimental opt-in)' if name=='Inhert' else name,variable=value).grid(row=index//3,column=index%3,sticky='w',padx=12,pady=4)
+ for index,name in enumerate(name for name in bosses if name not in (HIDDEN_AUMAAN,*JEHUTY_VARIANTS)):
+  ttk.Checkbutton(boss_tab,text='Inhert (requires experimental opt-in)' if name=='Inhert' else name,variable=bosses[name]).grid(row=index//3,column=index%3,sticky='w',padx=12,pady=4)
+ ttk.Checkbutton(boss_tab,text=HIDDEN_AUMAAN+' (experimental)',variable=bosses[HIDDEN_AUMAAN]).grid(row=13,column=0,columnspan=3,sticky='w',padx=12,pady=4)
+ ttk.Label(boss_tab,text='Jehuty opponents (experimental)').grid(row=14,column=0,columnspan=3,sticky='w',padx=12)
+ for index,name in enumerate(JEHUTY_VARIANTS):
+  ttk.Checkbutton(boss_tab,text=name,variable=bosses[name]).grid(row=15+index//2,column=index%2,sticky='w',padx=12)
  ttk.Checkbutton(boss_tab,text='Include Viola AI (experimental: deletion sequence needs retest)',variable=viola).grid(row=3,column=0,columnspan=3,sticky='w',padx=12,pady=4)
  ttk.Checkbutton(boss_tab,text='Include Inhert as opponent (experimental: arena testing needed)',variable=inhert).grid(row=7,column=0,columnspan=3,sticky='w',padx=12,pady=4)
  ttk.Checkbutton(boss_tab,text='Allow repeated identities after compatible pool exhaustion (explicit override)',variable=repeats).grid(row=8,column=0,columnspan=3,sticky='w',padx=12,pady=4)
  ttk.Label(boss_tab,text='Vic Viper movement, reachability and clone-death fixes apply automatically.').grid(row=9,column=0,columnspan=3,sticky='w',padx=12,pady=4)
- ttk.Checkbutton(boss_tab,text='Randomise Boss Sequence (experimental; Inhert and compatible-exhaustion repeats required)',variable=sequence).grid(row=10,column=0,columnspan=3,sticky='w',padx=12,pady=4)
+ ttk.Checkbutton(boss_tab,text='Randomise Boss Sequence (experimental; requires Inhert enabled)',variable=sequence).grid(row=10,column=0,columnspan=3,sticky='w',padx=12,pady=4)
  ttk.Label(boss_tab,text='Boss health:').grid(row=11,column=0,padx=12,pady=4,sticky='w')
  for column,value,label in ((0,1,'Normal'),(1,2,'Double'),(2,3,'Triple')):
   ttk.Radiobutton(boss_tab,text=label,variable=boss_health,value=value).grid(row=12,column=column,padx=12,pady=4,sticky='w')
@@ -121,7 +145,7 @@ def main():
  neith_info=tk.StringVar(value=neith_status())
  neith.trace_add('write',lambda *_:neith_info.set(neith_status(neith.get())))
  ttk.Label(boss_tab,textvariable=neith_info,wraplength=1000).grid(row=5,column=0,columnspan=3,padx=12,pady=4,sticky='w')
- ttk.Label(boss_tab,text='OFF excludes that combat boss, including its original fight. Only Zakat is protected.',wraplength=1000).grid(row=6,column=0,columnspan=3,pady=5)
+ ttk.Label(boss_tab,text='No-repeat Story Mode uses all 15 boss forms, including both Phobos clone slots. Zakat stays original.',wraplength=1000).grid(row=6,column=0,columnspan=3,pady=5)
  def update_boss_controls(*_):
   for widget in boss_tab.winfo_children():
    if isinstance(widget,ttk.Checkbutton):widget.configure(state='disabled' if native_bosses.get() else 'normal')
@@ -130,7 +154,7 @@ def main():
  cannon=ttk.Checkbutton(weapon_tab,text='Vector Cannon — protected vanilla',state='disabled');cannon.grid(row=3,column=0,columnspan=4,sticky='w',padx=12,pady=4)
  ttk.Label(weapon_tab,text='ON: included in story reward shuffle and Metatron rewards. OFF: original story reward; excluded from random Metatron rewards.').grid(row=4,column=0,columnspan=4,pady=5)
  ttk.Label(app,text='Zakat, Vector Cannon, infected Ardjet removal and objective actors stay protected.').pack()
- ttk.Label(app,text='No repeated main identities by default. Insufficient compatible identities block Apply; no silent fallback.').pack()
+ ttk.Label(app,text='No repeated boss forms by default. Story Mode needs 15 enabled forms, including both Phobos clone slots.').pack()
  ttk.Label(app,text='All fourteen arenas can shuffle. No Vic Viper arena exclusions; Zakat remains original. Imported bosses still need live testing.').pack()
  ttk.Label(app,text='Candidates retain enemy, boss, music and subweapon / Metatron mappings for diagnostics.').pack()
  buttons=ttk.Frame(app);buttons.pack(pady=12)
@@ -196,17 +220,21 @@ def main():
   target=Path(prior['package']) if restore and prior.get('package') else current
   if target is None:messagebox.showinfo('Build required','Build a seed first.');return
   if not restore:
-   try:require_neith_available(effective(current_settings())['applied']['include_neith_experimental'])
-   except ValueError as ex:messagebox.showerror('Neith port not ready',str(ex));return
+   try:
+    selected_settings=current_settings()
+    require_neith_available(effective(selected_settings)['applied']['include_neith_experimental'])
+   except (ValueError,tk.TclError) as ex:messagebox.showerror('Check randomisation settings',str(ex));return
    result=read(target/'build-result.json')
    if result.get('build_id')!=BUILD_ID:
     messagebox.showerror('Rebuild required','This package was generated by an older revision. Build the seed again to include the current fixes.');return
    if result['seed']!=seed.get():messagebox.showerror('Build selected seed','The seed changed. Build it first.');return
+   if selected_settings!=normalise(read(target/'randomisation-settings.json')):
+    messagebox.showerror('Build selected settings','The settings changed. Build the seed with the selected settings first.');return
    if not result.get('installable',False):
     reason='\n'.join(result.get('blocked_reasons') or ['This build has not passed its installation checks.'])
     guidance='\n\nChoose your intended settings and use Build selected seed again. This existing package will stay unchanged.'
     if any('No-repeat story policy' in item for item in result.get('blocked_reasons',[])):
-     guidance='\n\nFor boss shuffling across all fourteen campaign arenas, enable “Allow repeated identities after compatible pool exhaustion”, then use Build selected seed again. Anubis forms count as one identity.'
+     guidance='\n\nEnable enough boss forms for a no-repeat run, or select the explicit repeat override.'
     status.set('Apply blocked before validation. '+reason)
     output.delete('1.0','end');output.insert('1.0',reason+guidance)
     messagebox.showerror('Build cannot be applied',reason+guidance);return
@@ -258,7 +286,7 @@ def main():
  def current_settings():
   native=native_bosses.get()
   selected=boss_selection([n for n,v in bosses.items() if v.get()],viola.get())
-  eligible={'Ardjet','Nephtis','Anubis','Vic Viper'}|({'Inhert'} if inhert.get() else set())
+  eligible={'Ardjet','Nephtis','Anubis','Vic Viper','Jehuty'}|({'Inhert'} if inhert.get() else set())
   if not native and not any(BOSSES[n] in eligible for n in selected):raise ValueError('Enable an eligible replacement boss. Inhert requires its experimental checkbox.')
   return normalise(dict(boss_mode='native' if native else 'shuffle_test',repeat_rule='compatible_exhaustion' if repeats.get() else 'no_repeat',enemy_percentages=enemy_weights({n:v.get() for n,v in weights.items()}),enabled_bosses=selected,enabled_subweapons=weapon_selection([i for i,v in weapons.items() if v.get()]),include_viola_ai=viola.get(),randomise_enemy_levels=levels.get(),include_neith_experimental=neith_selection(neith.get()),randomise_music=music.get(),randomise_ada=ada.get(),ada_mode=ada_mode.get(),enemy_density_multiplier=1.5 if density.get() else 1,metatron_subweapon_chance_percent=chance.get(),include_inhert_experimental=inhert.get(),include_spider_experimental=spider.get(),include_mosquito_experimental=mosquito.get(),valley_viper_test=valley.get(),ensure_mosquito_replacements=ensure_mosquito.get(),randomise_boss_sequence=sequence.get(),randomise_survival=survival.get(),randomise_extra_missions=extra.get(),enemy_health_multiplier=enemy_health.get(),boss_health_multiplier=boss_health.get()))
  def export_settings():

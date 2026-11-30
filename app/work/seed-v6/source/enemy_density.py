@@ -12,6 +12,10 @@ def sha(b):return hashlib.sha256(b).hexdigest()
 def apply_stage(stage,files,seed):
  original=dict(files);out=dict(files);edits=[];storage=[];skipped=[]
  if stage not in STAGES:return out,dict(stage=stage,changed=False,reason='Story, boss, tutorial, ship or rescue/objective boundary protected')
+ # The moving-wall descent uses narrow combat volumes and native kill gates.
+ # Retain its original counts until additional spawn positions are verified.
+ if stage=='fr01':
+  return out,dict(stage=stage,changed=False,reason='Moving-wall progression: native enemy counts retained')
  managers={};ene=[]
  for name,data in files.items():
   if name.endswith('.scx'):

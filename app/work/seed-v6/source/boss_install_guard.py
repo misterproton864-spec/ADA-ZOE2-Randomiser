@@ -20,7 +20,7 @@ def ensure_gate(package):
 $validator=VALIDATOR
 $python=PYTHON
 if(-not (Test-Path -LiteralPath $validator) -or -not (Test-Path -LiteralPath $python)){throw 'Required build validator is unavailable. No game files changed.'}
-$attempt=[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fffffff')+'-'+[guid]::NewGuid().ToString('N')
+$attempt=[guid]::NewGuid().ToString('N').Substring(0,16)
 $logs=Join-Path $PSScriptRoot 'verification'
 New-Item -ItemType Directory -Path $logs -Force | Out-Null
 $stdout=Join-Path $logs ($attempt+'-stdout.log')

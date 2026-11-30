@@ -80,14 +80,20 @@ def build(tree,out,seed,sound,legacy_clean):
   data=donor['data'];path=out/'audio/files'/rel;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(data)
   if donor_rel!=rel:stream_changes.append(dict(destination=rel,source=donor_rel,destination_cue=item['name'],source_cue=donor['name'],destination_clean_sha256=digest(item['data']),source_clean_sha256=digest(data),destination_format=item['format'],source_format=donor['format']))
   rows.append(dict(relative_path='sound/Windows/'+rel,package_path='audio/files/'+rel,expected_before_sha256=digest((sound/rel).read_bytes()),patched_sha256=digest(data),clean_sha256=digest(item['data']),source_cue=donor['name'],destination_cue=item['name'],shuffled=donor_rel!=rel))
- rel=table['native_bank'];path=out/'audio/files'/rel;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(bank)
- rows.insert(0,dict(relative_path='sound/Windows/'+rel,package_path='audio/files/'+rel,expected_before_sha256=digest((sound/rel).read_bytes()),patched_sha256=digest(bank),clean_sha256=digest(native),native_voice_bank_restored=not bank_changes,voice_bank_source_metadata_only=True))
+ bank_rel=table['native_bank'];path=out/'audio/files'/bank_rel;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(bank)
+ rows.insert(0,dict(relative_path='sound/Windows/'+bank_rel,package_path='audio/files/'+bank_rel,expected_before_sha256=digest((sound/bank_rel).read_bytes()),patched_sha256=digest(bank),clean_sha256=digest(native),native_voice_bank_restored=not bank_changes,voice_bank_source_metadata_only=True))
  spoken=sum(audibility[r]['audible'] for r in media)
+ excluded=[]
+ for rel,item in sorted(media.items()):
+  if rel in mapping:continue
+  reason=(protected.get(rel,'Outside the seeded Semi-random selection') if audibility[rel]['audible']
+          else 'Silent placeholder is not a spoken voice line')
+  excluded.append(dict(file=rel,cue=item['name'],reason=reason))
  report=dict(format=3,seed=seed+'/ada',mode=mode,enabled=True,mapping=mapping,files=rows,voice_files=len(media),audible_voice_files=spoken,silent_placeholders=len(media)-spoken,
-  shuffled_streams=len(mapping),stream_changes=stream_changes,voice_events=0,routes=[],excluded=[dict(file=r,cue=media[r]['name'],reason=protected.get(r,'Silent placeholder is not a spoken voice line')) for r in media if r not in mapping],
+  shuffled_streams=len(mapping),stream_changes=stream_changes,voice_events=0,routes=[],excluded=excluded,
   protected_context=protected,bank_source_metadata_changes=bank_changes,legacy_shuffled_streams=0,expanded_shuffled_streams=len(mapping),
   chaos_complete=mode=='chaos' and len(mapping)==spoken,semi_fraction=len(mapping)/spoken,
-  native_voice_bank=dict(file=rel,sha256=digest(bank),original_sha256=digest(native),byte_identical=not bank_changes),
+  native_voice_bank=dict(file=bank_rel,sha256=digest(bank),original_sha256=digest(native),byte_identical=not bank_changes),
   native_events_actions_and_routing_unchanged=True,prior_bank_event_rewrite_removed=True,silent_placeholder_donors_excluded=True,
   voice_scope='Every identified audible English ADA stream in Chaos; about half, with conservative context protection, in Semi-random',
   speaker_evidence='Native vca naming, explicit ADA suffixes, twelve explicitly named English Ada_E scene recordings, and the previously user-confirmed vcc06202 cue',
@@ -123,6 +129,14 @@ def verify(package):
   data=source_path(rel).read_bytes()
   if digest(data)!=item['sha256']:raise ValueError('ADA original fingerprint differs: '+rel)
   media[rel]=dict(name=item['cue'],data=data,format=stream_format(data))
+ if r.get('enabled',True):
+  manifest=json.loads((p/'manifest.json').read_text())
+  seed=manifest['seed']
+  if r['seed']!=seed+'/ada' or r['mode']!=manifest['settings']['ada_mode']:
+   raise ValueError('ADA seed or mode differs from the build settings')
+  expected_mapping,expected_protected=select(media,aud,seed,r['mode'])
+  if (mapping,r['protected_context'])!=(expected_mapping,expected_protected):
+   raise ValueError('ADA mapping differs from the deterministic selection for this seed')
  from voice_routing import summary
  if r.get('enabled',True) and summary(mapping,media,aud)!=r['playback_compatibility']:raise ValueError('ADA playback compatibility report differs')
  for row in r['files']:

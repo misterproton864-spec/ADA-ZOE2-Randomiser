@@ -125,16 +125,17 @@ public static class HealthMultiplierAdapter {
   state.Changed++;
   return true;
  }
- static bool SyncBossDisplay(IntPtr handle,long actor,int factor,State state) {
+ static bool SyncBossDisplay(IntPtr handle,long actor,int factor,State state,int displayOffset=0x8c0) {
   Scaled scaled;
   if(!state.Actors.TryGetValue(actor,out scaled)||scaled.Factor!=factor||
      scaled.Serial!=U32(handle,actor+8)||I32(handle,actor+0xc20)<=0)return false;
   int combat=I32(handle,actor+0xc20);
-  int current=U16(handle,actor+0x8c0),maximum=U16(handle,actor+0x8c2);
+  long display=actor+displayOffset;
+  int current=U16(handle,display),maximum=U16(handle,display+2);
   if(maximum==scaled.DisplayScaledMax&&maximum>0) {
    if(current==scaled.DisplayBaselineMax&&scaled.LastDisplayCurrent<scaled.DisplayScaledMax&&
       combat==scaled.ScaledMax) {
-    Write(handle,actor+0x8c0,BitConverter.GetBytes((ushort)scaled.DisplayScaledMax));
+    Write(handle,display,BitConverter.GetBytes((ushort)scaled.DisplayScaledMax));
     scaled.LastDisplayCurrent=scaled.DisplayScaledMax;
     scaled.StaleDisplayPolls=0;
     return true;
@@ -145,7 +146,7 @@ public static class HealthMultiplierAdapter {
    if(current>expected+1&&current==scaled.LastDisplayCurrent)scaled.StaleDisplayPolls++;
    else scaled.StaleDisplayPolls=0;
    if(scaled.StaleDisplayPolls>=2) {
-    Write(handle,actor+0x8c0,BitConverter.GetBytes((ushort)expected));
+    Write(handle,display,BitConverter.GetBytes((ushort)expected));
     scaled.LastDisplayCurrent=expected;scaled.StaleDisplayPolls=0;
     return true;
    }
@@ -159,11 +160,41 @@ public static class HealthMultiplierAdapter {
    return false;
   int newMaximum=(int)Math.Min((long)maximum*factor,32767L);
   int newCurrent=(int)(((long)current*newMaximum+maximum/2)/maximum);
-  Write(handle,actor+0x8c2,BitConverter.GetBytes((ushort)newMaximum));
-  Write(handle,actor+0x8c0,BitConverter.GetBytes((ushort)newCurrent));
+  Write(handle,display+2,BitConverter.GetBytes((ushort)newMaximum));
+  Write(handle,display,BitConverter.GetBytes((ushort)newCurrent));
   scaled.DisplayBaselineMax=maximum;scaled.DisplayScaledMax=newMaximum;
   scaled.LastDisplayCurrent=newCurrent;scaled.StaleDisplayPolls=0;
   return true;
+ }
+ static void ScaleSpecialBoss(IntPtr handle,long image,long player,Targets targets,int factor,State state) {
+  if(factor==1)return;
+  if(targets.ByStage.ContainsKey(state.Stage)) {
+   // The Jehuty boss factory uses native player slot 2 in every arena.
+   long actor=Ptr(handle,image+0x156d718);
+   if(actor!=0&&actor!=player&&Ptr(handle,actor)==image+0xd8bf28&&
+      targets.Has(state.Stage,U32(handle,actor+0x78))&&
+      (U32(handle,actor+0x18a4)&0x20000000)!=0) {
+    Apply(handle,actor,factor,state);
+    SyncBossDisplay(handle,actor,factor,state);
+   }
+  }
+  if((state.Stage=="af02"||state.Stage=="vs_af02")&&targets.Has(state.Stage,0x037b6337)) {
+   // Zakat registers a dedicated display node embedded in its actor.
+   long node=Ptr(handle,image+0x32548e0);
+   var seen=new HashSet<long>();
+   while(node!=0&&seen.Count<256&&seen.Add(node)) {
+    if(Read(handle,node+0x24,1)[0]==27&&U32(handle,node+8)==0x037b6337) {
+     long actor=node-0x5ae0;
+     if(actor!=player&&Ptr(handle,actor)==image+0xd77db0&&
+        U32(handle,actor+0x78)==0x037b6337) {
+      Apply(handle,actor,factor,state);
+      SyncBossDisplay(handle,actor,factor,state,0x5b00);
+      return;
+     }
+    }
+    node=Ptr(handle,node);
+   }
+  }
  }
  static HashSet<long> Bosses(IntPtr handle,long image,long player,Targets targets,int factor,State state) {
   HashSet<long> found=new HashSet<long>();
@@ -232,6 +263,7 @@ public static class HealthMultiplierAdapter {
        }
        long player=Ptr(handle,image+(0x14156d710-ImageBase));
        HashSet<long> bossActors=Bosses(handle,image,player,targets,boss,state);
+       ScaleSpecialBoss(handle,image,player,targets,boss,state);
        Enemies(handle,image,player,bossActors,enemy,state);
       } catch {state.Failures++;}
       Thread.Sleep(25);
@@ -263,11 +295,11 @@ public static class HealthMultiplierAdapter {
   Console.WriteLine("Health monitor active for PID "+pid+": enemies "+enemy+"x, bosses "+boss+"x");
  }
  static void SelfTest() {
-  IntPtr memory=Marshal.AllocHGlobal(0x2000),handle=OpenProcess(Access,false,Process.GetCurrentProcess().Id);
+  IntPtr memory=Marshal.AllocHGlobal(0x6000),handle=OpenProcess(Access,false,Process.GetCurrentProcess().Id);
   if(handle==IntPtr.Zero)throw new InvalidOperationException("Self-test process unavailable");
   try {
    long actor=memory.ToInt64();State state=new State();
-   Marshal.Copy(new byte[0x2000],0,memory,0x2000);
+   Marshal.Copy(new byte[0x6000],0,memory,0x6000);
    Marshal.WriteInt32(new IntPtr(actor+8),7);
    Marshal.WriteInt32(new IntPtr(actor+0xc20),50);
    Marshal.WriteInt32(new IntPtr(actor+0xc24),100);
@@ -334,6 +366,40 @@ public static class HealthMultiplierAdapter {
     try {LoadTargets(path);throw new Exception("Duplicate target accepted");}
     catch(InvalidOperationException error){if(error.Message=="Duplicate target accepted")throw;}
    } finally {File.Delete(path);}
+   IntPtr testImage=Marshal.AllocHGlobal(0x3254900);
+   try {
+    long image=testImage.ToInt64();
+    var special=new Targets();
+    special.ByStage.Add("af02",new HashSet<uint>{0x037b6337});
+    special.ByStage.Add("ex03",new HashSet<uint>{0xe5f680a9});
+    long node=actor+0x5ae0;
+    Marshal.WriteInt64(new IntPtr(image+0x32548e0),node);
+    Marshal.WriteInt64(memory,image+0xd77db0);
+    Marshal.WriteInt32(new IntPtr(actor+0x78),0x037b6337);
+    Marshal.WriteInt32(new IntPtr(node+8),0x037b6337);
+    Marshal.WriteByte(new IntPtr(node+0x24),27);
+    Marshal.WriteInt32(new IntPtr(actor+0xc20),400);
+    Marshal.WriteInt32(new IntPtr(actor+0xc24),500);
+    Marshal.WriteInt16(new IntPtr(actor+0x5b00),400);
+    Marshal.WriteInt16(new IntPtr(actor+0x5b02),500);
+    State zakat=new State{Stage="af02"};
+    ScaleSpecialBoss(handle,image,actor,special,3,zakat);
+    if(I32(handle,actor+0xc24)!=500)throw new Exception("Zakat matching scaled the player");
+    ScaleSpecialBoss(handle,image,0,special,3,zakat);
+    if(I32(handle,actor+0xc20)!=1200||U16(handle,actor+0x5b02)!=1500)
+     throw new Exception("Zakat combat and native display scaling failed");
+    Marshal.WriteInt64(new IntPtr(image+0x156d718),actor);
+    Marshal.WriteInt64(memory,image+0xd8bf28);
+    Marshal.WriteInt32(new IntPtr(actor+0x78),unchecked((int)0xe5f680a9));
+    Marshal.WriteInt32(new IntPtr(actor+0x18a4),0x24000000);
+    Marshal.WriteInt32(new IntPtr(actor+0xc20),600);
+    Marshal.WriteInt32(new IntPtr(actor+0xc24),1000);
+    Marshal.WriteInt16(new IntPtr(actor+0x8c0),600);
+    Marshal.WriteInt16(new IntPtr(actor+0x8c2),1000);
+    ScaleSpecialBoss(handle,image,0,special,2,new State{Stage="ex03"});
+    if(I32(handle,actor+0xc20)!=1200||U16(handle,actor+0x8c2)!=2000)
+     throw new Exception("Hidden Naked Jehuty combat and display scaling failed");
+   } finally {Marshal.FreeHGlobal(testImage);}
    Console.WriteLine("PASS health scaling, boss display, damage, phase reset, actor reuse, death gate, seed target parsing; no game opened");
   } finally {CloseHandle(handle);Marshal.FreeHGlobal(memory);}
  }

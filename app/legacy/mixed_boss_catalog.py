@@ -48,6 +48,25 @@ def catalog(seed):
  return archive,encounters,profiles,sources,retained,shuffle_with_arena_constraints(encounters,seed),cache
 
 def assets(archive,profile):
+ if profile['boss']=='Jehuty':
+  info=profile['frame_resources'];donor=info['donor'];data=payloads(archive,donor)
+  keys=(info['texture'],info['model']);selected={name:data[name] for name in keys}
+  # The shared CPU factory requests Naked Jehuty's motion script even
+  # when a different frame is selected. Import the native encounter pair.
+  native=payloads(archive,'ex03')
+  motion_key=f'{strcode32("jeh_naked.mts"):08x}.mts'
+  motion=native[motion_key]
+  pointer=struct.unpack_from('<I',motion)[0]
+  if motion[pointer:].split(b'\0',1)[0]!=b'jeh_naked.mtl':
+   raise ValueError('Unexpected Naked Jehuty motion library reference')
+  library_key=f'{strcode32("jeh_naked.mtl"):08x}.mtl'
+  selected.update({library_key:native[library_key],motion_key:motion})
+  stem=info['texture'][:-4]
+  pairs={stem+ext:f'@{donor}_{stem}{ext}' for ext in ('.dat','.tbl')}
+  return selected,{'main':pairs,'small':pairs.copy()},dict(donor='ex03',model_donor=donor,
+   files=[dict(name=name,sha256=hashlib.sha256(body).hexdigest()) for name,body in selected.items()],
+   motion_dependencies=[dict(script=motion_key,library=library_key)],cvz_geometry_files=[],model_texture_dependencies_verified=True,
+   secondary_effect_closure_verified=False)
  donor=profile['asset_donor'];files=payloads(archive,donor)
  names=dict(line.split('|',1) for line in (ROOT/'research/JoyDict/common.tbl').read_text().splitlines() if '|' in line)
  boss=profile['boss']

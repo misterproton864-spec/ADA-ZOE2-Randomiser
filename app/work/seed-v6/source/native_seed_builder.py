@@ -101,6 +101,11 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
         if not present<=pools or len(pool)<2:
             coverage.append(dict(stage=stage,randomised=False,reason='Only one native pool or original manager not resolved'));continue
         mapping={typ:weighted_enemy(seed,stage,'native/'+str(typ),pool,weights) for typ in sorted(present)}
+        if stage=='tr01' and all(source==target for source,target in mapping.items()):
+            # The train's two native pools can both draw themselves. Reroll
+            # one species so the encounter visibly changes even with levels off.
+            source=min(present,key=lambda typ:hashlib.sha256(f'{seed}\0train-reroll\0{typ}'.encode()).digest())
+            mapping[source]=weighted_enemy(seed,stage,'train-reroll/'+str(source),[typ for typ in pool if typ!=source],weights)
         try:
             for name,data in files.items():
                 if not name.endswith('.scx'):continue
@@ -153,9 +158,18 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
     bosses=[];aliases={'main':{},'small':{}}
     if boss_test:
         from boss_test_profile import build as build_bosses
-        bosses,aliases=build_bosses(seed,stock,updates,selected_bosses,viola,applied['include_inhert_experimental'],applied['valley_viper_test'])
+        bosses,aliases=build_bosses(seed,stock,updates,selected_bosses,viola,applied['include_inhert_experimental'],
+                                   applied['valley_viper_test'],applied['repeat_rule'])
     for label in aliases:aliases[label].update(opening_aliases[label])
-    side_modes=dict(format=1,seed=seed,boss_sequence=None,survival=None,extra_missions=None,
+    from hidden_jehuty_variant import (plan as plan_hidden_jehuty, install_adapter as install_hidden_jehuty,
+                                      runtime_stages as jehuty_stages, HELPER as JEHUTY_HELPER, ATTACK_POLICY)
+    hidden_jehuty,hidden_imports=plan_hidden_jehuty(stock,seed,applied)
+    if hidden_imports:
+        hidden_stage=hidden_jehuty['stage']
+        if hidden_stage in updates:raise ValueError('Hidden Jehuty arena already has stage edits')
+        updates[hidden_stage]=dict(payloads(stock,hidden_stage),**hidden_imports)
+        for label in aliases:aliases[label].update(hidden_jehuty['resources']['atlas_aliases'])
+    side_modes=dict(format=2,seed=seed,boss_sequence=None,survival=None,extra_missions=None,
                     gameplay_verified=False)
     side_stages=set();side_bosses=[];side_import_stages=set()
     if applied['randomise_survival']:
@@ -197,6 +211,7 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
             side_stages.add(EXTRA_BOSS_STAGE);side_import_stages.add(EXTRA_BOSS_STAGE)
             for label in aliases:aliases[label].update(battle_aliases[label])
     boss_stages={r['stage'] for r in bosses+side_bosses}
+    jehuty_runtime=jehuty_stages(hidden_jehuty,bosses+side_bosses,all_frames=True)
     def stage_sound(archive,stage):
         result=[]
         for group in archive.groups(stage):
@@ -231,7 +246,7 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
     for stage,files in updates.items():
         before=payloads(stock,stage);changes={n:b for n,b in files.items() if n in before and before[n]!=b}
         imports=[(n,b) for n,b in files.items() if n not in before]
-        if stage in boss_stages or stage in OPENING_STAGES or stage=='ba01' or stage in side_import_stages:
+        if stage in boss_stages or stage in OPENING_STAGES or stage=='ba01' or stage in side_import_stages or (hidden_imports and stage==hidden_stage):
             blocks[stage]=rebuild_section(stock,stage,changes,imports,sound_imports=sound_imports.get(stage,()));continue
         if changes:
             # No imports: retain the original native resource table order too.
@@ -259,6 +274,10 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
     m['enemy_density']=density_report
     m['side_modes']=side_modes
     m['side_mode_stages']=sorted(side_stages)
+    if hidden_jehuty:m['hidden_jehuty_assignment']=hidden_jehuty
+    if jehuty_runtime:
+        m['jehuty_runtime_stages']=jehuty_runtime
+        m['jehuty_attack_policy']=ATTACK_POLICY
     m['settings'].update(applied)
     m['settings']['mosquito_excluded']=not bool(swarm['selected'])
     m['mosquito_replacements']=swarm
@@ -271,7 +290,10 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
     m['seed_scope']=dict(rerolled=['eligible native regular-enemy pools','selected subweapons/Metatron']+(['compatible music'] if applied['randomise_music'] else [])+(['compatible ADA streams'] if applied['randomise_ada'] else []),
                          protected=PROTECTED,full_campaign_reroll_complete=False)
     m['fallback_sections']={r['stage']:r['reason'] for r in coverage if not r['randomised'] and 'reason' in r}
-    m['boss_mapping_policy']=('Diagnostic assignments exhaust compatible identities; Apply enforces '+applied['repeat_rule']+'. Only Zakat remains protected.') if boss_test else 'Original bosses retained.'
+    m['boss_mapping_policy']=({
+        'no_repeat':'Each enabled boss form can appear once across the shuffled campaign encounters.',
+        'compatible_exhaustion':'Assignments exhaust compatible boss identities before repeating.',
+    }[applied['repeat_rule']] if boss_test else 'Original bosses retained.')
     m['seed_scope']['rerolled']+=['fourteen experimental boss arena assignments'] if boss_test else []
     if side_modes['boss_sequence']:m['seed_scope']['rerolled'].append('eight Boss Sequence opponent handoffs')
     if side_modes['survival']:m['seed_scope']['rerolled'].append('six Survival enemy stages')
@@ -302,15 +324,23 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
     configure(out,weapons)
     helpers=selected_helpers(applied)
     from health_runtime_support import install as install_health,HELPER as HEALTH_HELPER
-    m['health_multiplier_runtime']=install_health(out,applied,bosses,side_bosses,m['baseline_game_executable_sha256'])
+    m['health_multiplier_runtime']=install_health(out,applied,bosses,side_bosses,m['baseline_game_executable_sha256'],stock)
     if m['health_multiplier_runtime']['enabled']:
         helpers.add(HEALTH_HELPER)
+    if jehuty_runtime:
+        install_hidden_jehuty(out,jehuty_runtime,_portable.ORIGINALS/'Zoe2Mars.exe')
+        helpers.add(JEHUTY_HELPER)
     if swarm['selected']:
         from mosquito_runtime import build as build_swarms
         m['finite_mosquito_runtime']=build_swarms(out,swarm['selected'])
         from mosquito_rules import helpers as swarm_helpers
         helpers.update(swarm_helpers(m))
     if boss_test:
+        from hidden_boss_sources import audit as audit_hidden_sources, audit_jehuty_frames
+        from hidden_jehuty_variant import audit_resources as audit_hidden_jehuty_resources
+        m['hidden_boss_sources'] = audit_hidden_sources(stock)
+        m['jehuty_frame_sources'] = audit_jehuty_frames(stock)
+        m['hidden_jehuty_cpu_resources'] = audit_hidden_jehuty_resources(stock)
         from boss_test_profile import BOSS_HELPERS,boss_helpers
         helpers.update(boss_helpers(applied,bosses))
         for name in BOSS_HELPERS:
@@ -374,6 +404,8 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
     categories=dict(enemies=enemylog,bosses=bosses,subweapons=mapping,music=m['music_track_shuffle']['track_mapping'],ada=m['ada_overlay']['mapping'])
     categories['side_modes']=side_modes
     categories['health_multiplier_runtime']=m['health_multiplier_runtime']
+    if hidden_jehuty:categories['hidden_jehuty']=hidden_jehuty
+    if jehuty_runtime:categories['jehuty_runtime_stages']=jehuty_runtime
     result=dict(seed=seed,build_id=BUILD_ID,archive_sha256=m['patched_sha256'],package=str(out),installable=policy['passed'],
                 blocked_reasons=policy['blockers'],payloads_complete=True,gameplay_verified=False,profile=profile_mode,
                 category_manifest_hashes={k:hashlib.sha256(json.dumps(v,sort_keys=True).encode()).hexdigest() for k,v in categories.items()})

@@ -1,10 +1,38 @@
-"""Add read-only Aumaan combat observations to the stuck encounter report."""
+"""Add read-only Aumaan combat and panel observations to the encounter report."""
 
 
 def augment(source):
     main = ' static int Main(string[] args) {'
     snapshot = '      "registry_count",'
-    method = ''' static object AumaanRuntime() {
+    method = ''' static object AumaanPanelY(byte[] data, int offset) {
+  float value=BitConverter.ToSingle(data,offset);
+  return Single.IsNaN(value)||Single.IsInfinity(value) ? null : (object)value;
+ }
+ static object AumaanPanels() {
+  const int FirstPanel=0xa0, PanelSize=0x4a0, PanelCount=16;
+  long controllerSlot=VA(0x14154a7c8);
+  long controller=Ptr(controllerSlot);
+  if(controller==0)return Obj("controller_present",false);
+  long owner=Ptr(controller);
+  if(owner!=controller-0x80||Ptr(owner)!=VA(0x140d80578))
+   return Obj("controller_present",true,"layout_matches",false);
+  byte[] data=Read(controller,FirstPanel+PanelCount*PanelSize);
+  long target=BitConverter.ToInt64(data,0x90);
+  object targetY=target==0 ? null : Try(delegate{return AumaanPanelY(Read(target+0x30,16),4);});
+  var panels=new List<object>();
+  for(int i=0;i<PanelCount;i++) {
+   int row=FirstPanel+i*PanelSize;
+   long plate=BitConverter.ToInt64(data,row+0x3e0);
+   if(plate==0)continue;
+   panels.Add(Obj("slot",i,"linked_plate",Hex(plate),"travel_y",AumaanPanelY(data,row+0x424),
+    "render_y",AumaanPanelY(data,row+0x74),"state",BitConverter.ToInt32(data,row+0x48c),
+    "timer",BitConverter.ToInt32(data,row+0x490),"visible",BitConverter.ToUInt32(data,row+0x494)!=0));
+  }
+  if(Ptr(controllerSlot)!=controller)return Obj("controller_changed",true);
+  return Obj("controller_present",true,"layout_matches",true,"target_y",targetY,
+   "heal_tally",U32(VA(0x14154b248)),"completed_panels",U32(VA(0x14154b24c)),"panels",panels);
+ }
+ static object AumaanRuntime() {
   long entry=VA(0x1404f4c90);
   byte[] redirect=Read(entry,5);
   if(redirect[0]!=0xe9)return Obj("status","not attached");
@@ -24,4 +52,5 @@ def augment(source):
 '''
     if source.count(main) != 1 or source.count(snapshot) != 1:
         raise ValueError('Aumaan capture recorder boundaries changed')
-    return source.replace(main, method+main).replace(snapshot, '      "aumaan_runtime",Try(AumaanRuntime),\n'+snapshot)
+    fields = '      "aumaan_runtime",Try(AumaanRuntime),\n      "aumaan_panels",Try(AumaanPanels),\n'
+    return source.replace(main, method+main).replace(snapshot, fields+snapshot)

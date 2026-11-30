@@ -9,7 +9,7 @@ from regular_selectors import triples
 from randomizer_settings import weighted_enemy
 
 COMMAND=0x1ffa5693
-PROTECTED_STAGES=frozenset(('ba01','fr01c'))
+PROTECTED_STAGES=frozenset(('ba01','fr01','fr01c'))
 MAX_AUTHORED_COUNT=6
 MAX_STAGE_BUDGET=72
 

@@ -25,10 +25,13 @@ def verify(package):
     requested=normalise(read(p/'randomisation-settings.json'))
     applied=effective(requested)['applied']
     seed=m['seed']
+    side_format=m['side_modes']['format']
+    need(side_format in (1,2),'Unsupported side-mode allocation format')
+    native_form_only=side_format==2
     original=resolve_stage(VAN);stock=Archive(original['path']);actual=Archive(p/'STAGE.DAT')
     need(sha(actual.path)==m['patched_sha256'],'Side-mode archive digest differs')
     expected_updates={};expected_aliases={'main':{},'small':{}};expected_sound={}
-    expected_report=dict(format=1,seed=seed,boss_sequence=None,survival=None,extra_missions=None,
+    expected_report=dict(format=side_format,seed=seed,boss_sequence=None,survival=None,extra_missions=None,
                          gameplay_verified=False)
     def add_aliases(pairs):
         for label in expected_aliases:
@@ -40,7 +43,8 @@ def verify(package):
             seed,stock,applied['enemy_percentages'],applied['randomise_enemy_levels'])
         expected_updates.update(changes);add_aliases(aliases)
     if applied['randomise_boss_sequence']:
-        changes,expected_report['boss_sequence'],aliases,expected_sound=build_sequence(seed,stock,applied)
+        changes,expected_report['boss_sequence'],aliases,expected_sound=build_sequence(
+            seed,stock,applied,native_form_only=native_form_only)
         need(not set(changes)&set(expected_updates),'Side-mode stage overlap')
         expected_updates.update(changes);add_aliases(aliases)
     if applied['randomise_extra_missions']:
@@ -51,7 +55,8 @@ def verify(package):
         if applied['boss_mode']=='shuffle_test':
             from boss_sequence_rules import NATIVE as SEQUENCE_NATIVE
             battle_changes,battle_report,battle_aliases,battle_sounds=build_sequence(
-                seed,stock,applied,(EXTRA_BOSS_STAGE,),dict(SEQUENCE_NATIVE,vs_ca02='Ardjet'),False)
+                seed,stock,applied,(EXTRA_BOSS_STAGE,),dict(SEQUENCE_NATIVE,vs_ca02='Ardjet'),False,
+                native_form_only=native_form_only)
             need(not set(battle_changes)&set(expected_updates),'Extra Mission boss stage overlap')
             expected_updates.update(battle_changes);add_aliases(battle_aliases)
             expected_report['extra_missions']['boss_battle']=battle_report['encounters'][0]

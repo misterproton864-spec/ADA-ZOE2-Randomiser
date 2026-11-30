@@ -2,18 +2,25 @@ import portable_paths as _portable
 """Extend the existing transaction to back up, add and restore new audio files."""
 import re
 
-ATOMIC_JOURNAL = r'''function Save-Journal($Value){
+ATOMIC_JOURNAL = r'''Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+
+public static class AdaJournalFile {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool MoveFileEx(string source, string destination, int flags);
+}
+'@
+function Save-Journal($Value){
  $temporary=$journalPath+'.'+[Guid]::NewGuid().ToString('N')+'.tmp'
  try {
   [IO.File]::WriteAllText($temporary,($Value | ConvertTo-Json -Depth 10),[Text.UTF8Encoding]::new($false))
+  # Same-directory rename with replace-existing and write-through flags.
   for($attempt=0;$attempt -lt 40;$attempt++){
-   try {
-    if([IO.File]::Exists($journalPath)){[IO.File]::Replace($temporary,$journalPath,[NullString]::Value)}else{[IO.File]::Move($temporary,$journalPath)}
-    return
-   } catch [IO.IOException] {
-    if($attempt -eq 39){throw}
-    Start-Sleep -Milliseconds 50
-   }
+   if([AdaJournalFile]::MoveFileEx($temporary,$journalPath,0x9)){return}
+   $code=[Runtime.InteropServices.Marshal]::GetLastWin32Error()
+   if($code -notin @(32,33) -or $attempt -eq 39){throw [ComponentModel.Win32Exception]::new($code)}
+   Start-Sleep -Milliseconds 50
   }
  } finally {if([IO.File]::Exists($temporary)){[IO.File]::Delete($temporary)}}
 }'''

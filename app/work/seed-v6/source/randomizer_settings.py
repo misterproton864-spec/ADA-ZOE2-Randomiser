@@ -4,7 +4,9 @@ import hashlib
 ENEMIES={'Raptor':40,'Mummyhead':32,'Cyclops':41,'Narita':31,'Clod':43,'Leopardo':42,'Spider':None,'Mosquito / swarm':10}
 DEFAULT_WEIGHTS={'Raptor':17,'Mummyhead':17,'Cyclops':17,'Narita':17,'Clod':16,'Leopardo':16,'Spider':0,'Mosquito / swarm':0}
 LOCKED_ENEMIES={'Spider':'Native objective spiders stay protected; no qualified replacement pool yet.'}
-BOSSES={'Ardjet':'Ardjet','Nephtis':'Nephtis','Vic Viper':'Vic Viper','Inhert':'Inhert','Anubis 1':'Anubis','Anubis 2':'Anubis','Compressed-space Anubis':'Anubis','Fake Anubis':'Anubis','Aumaan Anubis':'Anubis','Viola AI (full rescue fight)':'Ardjet'}
+HIDDEN_AUMAAN='Hidden NG+ Aumaan Anubis'
+JEHUTY_VARIANTS=('Normal Jehuty','Jehuty Ver.2','Damaged Jehuty','Naked Jehuty')
+BOSSES={'Ardjet':'Ardjet','Nephtis':'Nephtis','Vic Viper':'Vic Viper','Inhert':'Inhert','Anubis 1':'Anubis','Anubis 2':'Anubis','Compressed-space Anubis':'Anubis','Fake Anubis':'Anubis','Aumaan Anubis':'Anubis','Viola AI (full rescue fight)':'Ardjet',HIDDEN_AUMAAN:'Anubis',**dict.fromkeys(JEHUTY_VARIANTS,'Jehuty')}
 DEFAULT_BOSSES=[name for name in BOSSES if name!='Viola AI (full rescue fight)']
 WEAPONS={1:'Geyser',2:'Comet',3:'Gauntlet',4:'Decoy',6:'Homing Missile',7:'Wisp',8:'Floating Mine',9:'Zero Shift',10:'Phalanx',11:'Halberd',12:'Mummy'}
 

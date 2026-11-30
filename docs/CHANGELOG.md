@@ -1,3 +1,14 @@
+## 6.4.15-local.25-test.2
+
+- Preserve the moving-wall passage's native enemy counts while shuffling types.
+- Add four CPU Jehuty forms and hidden NG+ Aumaan Anubis to the boss pool.
+- Add strict no-repeat assignment by boss form and increase CPU Jehuty's
+  eligible ranged attack selection.
+- Include the native Naked Jehuty motion dependency in imported Jehuty fights.
+- Update boss arena logic, health-scaling coverage, dialogue metadata and combat
+  captures.
+- Update the installer journal and verify apply and restore on an isolated copy.
+
 # Local.24 test candidate
 
 - Repair unsafe gameplay/cinematic speech assignments and Vector Cannon cue lengths.

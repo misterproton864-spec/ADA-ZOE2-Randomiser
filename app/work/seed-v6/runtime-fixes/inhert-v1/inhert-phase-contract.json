@@ -1,7 +1,7 @@
 {
-  "component": "inhert-phase-one-1",
+  "component": "inhert-phase-one-grid-2",
   "helper": "InhertPhaseAdapter.exe",
-  "exe_sha256": "b6543d58b464e4b40e8d339b194389b106349985566c14be4f90af0b13b16ed3",
+  "exe_sha256": "a022387a7f0876b99e717a14aee80a5913fa51f81c9e6ad5fc1368b74787b4d2",
   "source_sha256": "eaff4ac9eed366ab76b51d56ce0362c0e00806086bbb0e9316c063151e65349e",
   "native_stages": [
     "fr02",
@@ -146,5 +146,12 @@
     }
   ],
   "threshold_gate": "0x146ad26b8",
-  "gameplay_verified": false
+  "gameplay_verified": false,
+  "teleport_grid": {
+    "parser_call": "0x146c4271e",
+    "source_sha256": "16918c9427d3ee0a8a9ec4652ad060bc5f2f713a94d73a60d26f1b7de57e6a49",
+    "adapter_source_sha256": "53821a2d2ec668cbcaa8813971fe4c6f74d80164b79589eeef263eadbcf66bd9",
+    "points_per_axis": 7,
+    "gameplay_verified": false
+  }
 }

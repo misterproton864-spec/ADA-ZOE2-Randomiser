@@ -26,6 +26,9 @@ def augment(source):
     "ai_script_step",Read(a+0x1d25,1)[0],"ai_script_timer",U32(a+0x1d28),
     "position",FiniteVec3(a+0x980),"movement_min",FiniteVec3(a+0x14b0),
     "movement_max",FiniteVec3(a+0x14c0),"movement_centre",FiniteVec3(a+0x14d0),
+    "teleport_grid_origin",FiniteVec3(a+0x1410),
+    "teleport_grid_steps",new uint[]{U32(a+0x141c),U32(a+0x1420),U32(a+0x1424)},
+    "movement_target",FiniteVec3(a+0x1500),
     "previous_transform_position",FiniteVec3(a+0x14a0),
     "completion_callback",U32(a+0x14f0));}));
   }
@@ -42,6 +45,7 @@ def augment(source):
    string json=new JavaScriptSerializer().Serialize(InhertActorsAt(a,0,1234));
    if(!json.Contains("5678") && !json.Contains("0x162e"))throw new Exception("Inhert actor identity missing");
    if(!json.Contains("\"native_variant\":1")||!json.Contains("\"max_hp\":200"))throw new Exception("Inhert fields missing");
+   if(!json.Contains("\"teleport_grid_origin\"")||!json.Contains("\"movement_target\""))throw new Exception("Inhert grid observations missing");
    if(!json.Contains("\"native_flags_14e0\"")||!json.Contains("\"body_raw_150\"")||!json.Contains("\"previous_transform_position\""))throw new Exception("Inhert collision observations missing");
    string other=new JavaScriptSerializer().Serialize(InhertActorsAt(a,0,4321));
    if(!other.Contains("\"actors\":[]"))throw new Exception("Wrong actor vtable accepted");

@@ -4,11 +4,22 @@ Computed values remain opaque. Cross-procedure/control-flow frames are rejected.
 Stack effects follow the decompiled FUN14553ca70 interpreter.
 """
 import struct
+from functools import lru_cache
 from scx_bytecode import instructions
 class UnresolvedArguments(ValueError):pass
+
+
+@lru_cache(maxsize=8)
+def _instruction_index(data):
+ ins=tuple(instructions(data))
+ return ins,{offset:index for index,(offset,op,_) in enumerate(ins) if op==0x88}
+
+
 def call_arguments(data,call_offset):
- ins=list(instructions(data));index=next((i for i,x in enumerate(ins) if x[0]==call_offset),None)
- if index is None or ins[index][1]!=0x88:raise UnresolvedArguments('Not a native call')
+ # Index the same immutable bytecode once for all argument lookups. Copy
+ # mutable input so an in-place edit cannot reuse outdated argument offsets.
+ ins,offsets=_instruction_index(bytes(data));index=offsets.get(call_offset)
+ if index is None:raise UnresolvedArguments('Not a native call')
  if index==0 or ins[index-1][1] not in (0x83,0x84):raise UnresolvedArguments('Non-adjacent argument frame')
  argc=1 if ins[index-1][1]==0x83 else ins[index-1][2][1]
  def opaque(op):return dict(kind=op,value=None,offset=None)

@@ -1,4 +1,4 @@
-"""Package the checked Local.24 source using the pinned Local.22 runtime."""
+"""Package the checked Local.25 source using the pinned Local.22 runtime."""
 import argparse
 import hashlib
 import json
@@ -22,13 +22,14 @@ def package(baseline_zip, output):
     baseline_zip, output = Path(baseline_zip).resolve(), Path(output).resolve()
     if output.exists() or output == baseline_zip:
         raise FileExistsError('Choose a new output filename; existing packages are preserved')
-    metadata = json.loads((ROOT / 'packaging/baseline-local22.json').read_text(encoding='utf-8'))
+    metadata = json.loads((ROOT / 'packaging/source-local25.json').read_text(encoding='utf-8'))
     if sha(baseline_zip.read_bytes()) != metadata['baseline_zip_sha256']:
-        raise ValueError('Baseline ZIP SHA-256 does not match the sealed Local.22 input')
+        raise ValueError('Baseline ZIP SHA-256 does not match the pinned runtime input')
     rows = {}
     with zipfile.ZipFile(baseline_zip) as original:
         if original.testzip() is not None:
             raise ValueError('Baseline ZIP failed its CRC check')
+        baseline_manifest = json.loads(original.read(PREFIX + 'package-manifest.json'))
         for info in original.infolist():
             if info.is_dir():
                 continue
@@ -36,10 +37,15 @@ def package(baseline_zip, output):
                 raise ValueError('Unexpected baseline archive root')
             name = info.filename[len(PREFIX):]
             if name.startswith('runtime/') or name == 'ADA Randomiser.exe':
-                rows[name] = original.read(info)
-    for path in sorted((ROOT / 'app').rglob('*')):
-        if path.is_file() and '__pycache__' not in path.parts and path.suffix not in ('.pyc', '.pyo'):
-            rows[path.relative_to(ROOT).as_posix()] = path.read_bytes()
+                data = original.read(info)
+                if sha(data) != baseline_manifest['files'][name]:
+                    raise ValueError('Runtime hash mismatch: ' + name)
+                rows[name] = data
+    for name, expected in metadata['application_files'].items():
+        data = (ROOT / name).read_bytes()
+        if sha(data) != expected:
+            raise ValueError('Source changed after audit: ' + name)
+        rows[name] = data
     for target, source in {
         'README.md': 'docs/TESTER-GUIDE.md',
         'KNOWN-ISSUES.md': 'docs/KNOWN-ISSUES.md',
@@ -51,18 +57,17 @@ def package(baseline_zip, output):
     }.items():
         rows[target] = (ROOT / source).read_bytes()
     rows['DISTRIBUTION-NOTE.txt'] = (
-        'ADA 6.4.15-local.24 - experimental source candidate\n\n'
-        'Application source matches the checked Local.24 snapshot.\n'
-        'The launcher and Python runtime come from the pinned Local.22 baseline.\n'
-        'Includes Local.23 boss candidates and Local.24 audio/diagnostics changes.\n'
-        'No live gameplay or second-PC qualification is claimed by this repackaging.\n'
+        'ADA ' + metadata['version'] + ' - experimental prerelease\n\n'
+        'See README.md and KNOWN-ISSUES.md for setup and gameplay test status.\n'
     ).encode('utf-8')
-    # The manifest covers additions as well as the unchanged original binaries/runtime.
     hashes = {name: sha(data) for name, data in sorted(rows.items())}
-    manifest = dict(format=1, edition='experimental-beta-public', version='6.4.15-local.24',
-                    distribution_revision='github.1', game_assets_included=False, files=hashes)
+    manifest = dict(format=1, edition='experimental-beta-public', version=metadata['version'],
+                    distribution_revision=metadata['distribution_revision'],
+                    runtime_source_zip=metadata['baseline_zip'],
+                    runtime_source_sha256=metadata['baseline_zip_sha256'],
+                    game_assets_included=False, files=hashes)
     rows['package-manifest.json'] = (json.dumps(manifest, indent=2) + '\n').encode('utf-8')
-    forbidden = {'.pac', '.wem', '.bnk', '.awb', '.mdz', '.scx', '.tex', '.wav', '.iso', '.dmp'}
+    forbidden = {'.pac', '.wem', '.bnk', '.awb', '.mdz', '.scx', '.tex', '.wav', '.iso', '.dmp', '.zsv'}
     for name in rows:
         if Path(name).suffix.lower() in forbidden or Path(name).name.lower() in ('stage.dat', 'zoe2mars.exe'):
             raise ValueError('Refusing to distribute game/private asset: ' + name)
@@ -78,7 +83,7 @@ def package(baseline_zip, output):
                 raise ValueError('Output hash mismatch: ' + name)
     print(json.dumps(dict(passed=True, output=str(output), bytes=output.stat().st_size,
                          sha256=sha(output.read_bytes()), app_files=len(metadata['application_files']),
-                         application_matches_local24_snapshot=True, gameplay_verified=False), indent=2))
+                         application_matches_snapshot=True, gameplay_verified=False), indent=2))
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)

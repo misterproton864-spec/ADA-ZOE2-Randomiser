@@ -5,9 +5,9 @@ import json
 import struct
 from archive_tools import L
 from mixed_boss_catalog import catalog,payloads,assets
-from boss_variant_pool import variant_profiles,choose_profile
+from boss_variant_pool import variant_profiles,choose_profile,unique_assignments
 from boss_handoff import append_mixed_handoff
-from randomizer_settings import BOSSES,boss_selection
+from randomizer_settings import BOSSES,HIDDEN_AUMAAN,JEHUTY_VARIANTS,boss_selection
 
 STAGES=('ca02','ba02','ba03','wn01','cy02','vc01','ef01','ef02g','fr02','cs01','fa01','fr04g','am01g','am02')
 PROTECTED_STAGES=('af02',)
@@ -37,7 +37,7 @@ def nephtis_support_assets(stock):
 
 def compatible(stage,enabled,include_inhert=False,valley_test=False):
     selected={BOSSES[name] for name in enabled}
-    allowed=selected&{'Ardjet','Nephtis','Anubis','Vic Viper'}
+    allowed=selected&{'Ardjet','Nephtis','Anubis','Vic Viper','Jehuty'}
     if include_inhert:allowed |= selected&{'Inhert'}
     return allowed
 
@@ -53,8 +53,25 @@ def campaign_catalog(seed):
     sources['ef02g']=[dict(data=data,offset=row['offset'],command=ARDJET_STORY,file=row['file'],contract=contract)]
     return tuple(result)
 
-def schedule(seed,enabled,include_inhert=False,valley_test=False):
-    selected={BOSSES[name] for name in boss_selection(enabled,include_viola_ai='Viola AI (full rescue fight)' in enabled)}
+def schedule(seed,enabled,include_inhert=False,valley_test=False,repeat_rule='compatible_exhaustion'):
+    enabled=boss_selection(enabled,include_viola_ai='Viola AI (full rescue fight)' in enabled)
+    if repeat_rule=='no_repeat':
+        pools={stage:[form for form in enabled if BOSSES[form] in compatible(stage,enabled,include_inhert,valley_test)]
+               for stage in STAGES}
+        forms=set().union(*map(set,pools.values()))
+        if len(forms)<len(STAGES)+1:
+            raise ValueError(f'No-repeat Story Mode needs {len(STAGES)+1} enabled forms including both Phobos clones, but only {len(forms)} are available')
+        clone_pool=[form for form in pools['am01g'] if form!='Viola AI (full rescue fight)']
+        primary=unique_assignments(seed+'/clone1',{'am01g':clone_pool})['am01g']
+        second=unique_assignments(seed+'/clone2',{'am01g':[form for form in clone_pool if BOSSES[form]!=BOSSES[primary]]})['am01g']
+        del pools['am01g']
+        selected=unique_assignments(seed,pools,(primary,second))
+        selected['am01g']=primary
+        return [dict(stage=stage,identity=BOSSES[selected[stage]],
+                     compatible=sorted(compatible(stage,enabled,include_inhert,valley_test)),
+                     cycle=0,compatible_bag_reset=False,unique_variant=selected[stage],
+                     **({'clone2_unique_variant':second} if stage=='am01g' else {}))
+                for stage in STAGES]
     used=set();cycle=0;rows=[]
     for stage in stages(dict(valley_viper_test=valley_test)):
         allowed=compatible(stage,enabled,include_inhert,valley_test)
@@ -67,14 +84,16 @@ def schedule(seed,enabled,include_inhert=False,valley_test=False):
     return rows
 
 
-def build(seed,stock,updates,enabled,include_viola=False,include_inhert=False,valley_test=False):
+def build(seed,stock,updates,enabled,include_viola=False,include_inhert=False,valley_test=False,
+          repeat_rule='compatible_exhaustion'):
     import mixed_boss_catalog
     mixed_boss_catalog.ORIGINAL=stock.path
     _,_,profiles,sources,_,_,_=campaign_catalog(seed)
-    variants=variant_profiles(stock,profiles,include_viola_ai=include_viola)
+    variants=variant_profiles(stock,profiles,include_viola_ai=include_viola,include_hidden_aumaan=HIDDEN_AUMAAN in enabled,
+                              include_jehuty=bool(set(enabled)&set(JEHUTY_VARIANTS)))
     variants={identity:[v for v in rows if v['variant_label'] in enabled] for identity,rows in variants.items()}
     used={};rows=[];aliases={'main':{},'small':{}}
-    for allocation in schedule(seed,enabled,include_inhert,valley_test):
+    for allocation in schedule(seed,enabled,include_inhert,valley_test,repeat_rule):
         stage=allocation['stage'];source=sources[stage]
         files=updates.setdefault(stage,payloads(stock,stage).copy())
         names={s['file'] for s in source}
@@ -99,8 +118,13 @@ def build(seed,stock,updates,enabled,include_viola=False,include_inhert=False,va
                 profile=next(p for p in variants['Ardjet'] if p['variant_label']=='Ardjet')
             remaining=compatible(stage,enabled,include_inhert,valley_test)-{allocation['identity']}
             if not remaining:raise ValueError('Phobos clones need two distinct enabled boss identities')
-            second=min(remaining,key=lambda identity:hashlib.sha256((seed+'\0phobos-second\0'+identity).encode()).digest())
-            other=choose_profile(seed,dict(stage=stage+'/clone2',identity=second),profiles,variants,used)
+            clone_choice=dict(stage=stage+'/clone2')
+            if 'clone2_unique_variant' in allocation:
+                form=allocation['clone2_unique_variant'];second=BOSSES[form]
+                clone_choice['unique_variant']=form
+            else:
+                second=min(remaining,key=lambda identity:hashlib.sha256((seed+'\0phobos-second\0'+identity).encode()).digest())
+            other=choose_profile(seed,dict(clone_choice,identity=second),profiles,variants,used)
             if other.get('full_viola_ai'):
                 other=next(p for p in variants['Ardjet'] if p['variant_label']=='Ardjet')
             for source_site in source:
@@ -165,13 +189,21 @@ def build(seed,stock,updates,enabled,include_viola=False,include_inhert=False,va
             if any(site['replacement_identity']=='Nephtis' for site in report['sites']):
                 for suffix in ('.dat','.tbl'):aliases[label]['@'+stage+'_389b56cb'+suffix]='@fc01_389b56cb'+suffix
         from nephtis_arena_limits import apply as disable_arena_limits
-        patched,arena_limits=disable_arena_limits(stage,name,patched,source[0]['data'])
+        # Imported Inhert has a separate movement fix. Every other assignment
+        # uses the host's authored walls and ceiling, including flying bosses.
+        inhert_exception=profile['boss']=='Inhert'
+        arena_limits=None
+        if inhert_exception:
+            patched,arena_limits=disable_arena_limits(stage,name,patched,source[0]['data'])
         report['arena_limits']=arena_limits
-        if arena_limits:
+        if stage=='fr02':
+            from inhert_arena_visibility import adapt
+            patched,report['inhert_visibility']=adapt(stage,name,source[0]['data'],patched,report['sites'])
+        if arena_limits or report.get('inhert_visibility'):
             report['original_prefix_preserved']=False
             report['output_sha256']=hashlib.sha256(patched).hexdigest()
         files.update(required);files[name]=patched+bytes((-len(patched))%16)
-        if stage=='vc01':
+        if stage=='vc01' and inhert_exception:
             from nephtis_arena_geometry import FILE as geometry_file,apply as remove_perimeter
             files[geometry_file],report['arena_geometry']=remove_perimeter(files[geometry_file])
         report.update(allocation,file=name,assets=assetreport,variant=profile.get('variant_label',profile['boss']),

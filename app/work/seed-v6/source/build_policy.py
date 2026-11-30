@@ -30,11 +30,18 @@ def assess(manifest, story):
     swarm_runtime=swarm_helpers(manifest)
     from health_runtime_support import HELPER as HEALTH_HELPER
     health_runtime={HEALTH_HELPER} if manifest.get('health_multiplier_runtime',{}).get('enabled') else set()
+    from hidden_jehuty_variant import HELPER as JEHUTY_HELPER
+    hidden_helper=(manifest.get('hidden_jehuty_assignment') or {}).get('helper')
+    hidden_runtime={JEHUTY_HELPER} if manifest.get('jehuty_runtime_stages') or hidden_helper else set()
     if swarm_runtime and manifest.get('native_preservation',{}).get('finite_swarm_readback',{}).get('passed') is not True:
         blockers.append('Finite Mosquito replacement and runtime readback required.')
-    repeats=[k for k,n in Counter(r.get('identity') for r in story).items() if n>1]
+    forms=[]
+    for row in story:
+        sites=[site.get('replacement_variant',row.get('variant')) for site in row.get('sites',[])]
+        forms.extend(sites if row.get('stage')=='am01g' else list(dict.fromkeys(sites or [row.get('variant')])))
+    repeats=sorted(name for name,n in Counter(forms).items() if n>1)
     if settings.get('repeat_rule','no_repeat')=='no_repeat' and repeats:
-        blockers.append('No-repeat story policy cannot be met by this pool: '+', '.join(sorted(repeats))+'. No automatic repeat override was applied.')
+        blockers.append('No-repeat story policy found repeated boss forms: '+', '.join(repeats)+'.')
     if manifest.get('settings',{}).get('boss_mode')=='shuffle_test':
         from boss_test_profile import stages,boss_helpers
         from native_seed_rules import HELPERS
@@ -45,7 +52,7 @@ def assess(manifest, story):
             blockers.append('Protected native progression readback failed.')
         if boss.get('passed') is not True or boss.get('repeat_policy_checked') is not True:
             blockers.append('Fresh full boss-spawn validation required.')
-        if {r['file'] for r in manifest.get('runtime_helpers',[])}!=helpers(settings)|boss_helpers(settings,story)|swarm_runtime|health_runtime:
+        if {r['file'] for r in manifest.get('runtime_helpers',[])}!=helpers(settings)|boss_helpers(settings,story)|swarm_runtime|health_runtime|hidden_runtime:
             blockers.append('Unexpected or missing test runtime helpers.')
         if manifest.get('settings',{}).get('include_neith_experimental'):blockers.append(neith_readiness()['reason'])
         return dict(format=2,passed=not blockers,blockers=blockers,profile='experimental-boss-test',

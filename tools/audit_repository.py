@@ -13,7 +13,7 @@ SECRETS = [re.compile(r'gh[pousr]_[A-Za-z0-9_]{20,}'),
            re.compile(r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----'),
            re.compile(r'(?i)[A-Z]:[/\\]Users[/\\][^/\\\s"\']+')]
 
-def audit(root=ROOT):
+def audit(root=ROOT, snapshot='source-local25.json'):
     errors = []
     modules = 0
     for path in sorted(root.rglob('*')):
@@ -38,7 +38,11 @@ def audit(root=ROOT):
                 errors.append('Private path or credential pattern: ' + name)
         except (SyntaxError, UnicodeError, json.JSONDecodeError) as error:
             errors.append(name + ': ' + str(error))
-    baseline = json.loads((root / 'packaging/source-local24.json').read_text(encoding='utf-8'))
+    baseline = json.loads((root / 'packaging' / snapshot).read_text(encoding='utf-8'))
+    present = {p.relative_to(root).as_posix() for p in (root / 'app').rglob('*')
+               if p.is_file() and '__pycache__' not in p.parts}
+    if present != set(baseline['application_files']):
+        errors.append('Application inventory differs from the pinned snapshot')
     changed = []
     for name, expected in baseline['application_files'].items():
         path = root / name
@@ -46,7 +50,7 @@ def audit(root=ROOT):
             changed.append(name)
     # Later development may change the source; the candidate snapshot is deliberately pinned.
     if changed:
-        errors.append('Local.24 application differs from checked source snapshot: ' + ', '.join(changed))
+        errors.append('Application differs from checked source snapshot: ' + ', '.join(changed))
     for name in ('LICENSE', 'THIRD-PARTY-NOTICES.txt', 'app/legacy/research/THIRD_PARTY_LICENSE.txt'):
         if not (root / name).is_file():
             errors.append('Missing licence notice: ' + name)

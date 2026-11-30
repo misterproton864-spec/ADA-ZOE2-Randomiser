@@ -1,30 +1,16 @@
 {
-  "passed": true,
-  "version": "6.4.15-local.24",
-  "edition": "local-test-candidate",
-  "generation_and_preflight_passed": true,
-  "story_and_side_mode_archive_unchanged": true,
-  "spoken_recordings_shuffled": 319,
-  "silent_placeholders_excluded": 26,
-  "new_scene_recordings": 12,
-  "focused_audio_tests": 7,
-  "new_audio_restore_and_rollback_tests_passed": true,
-  "inhert_collision_fixed": false,
-  "read_only_inhert_observations_expanded": true,
-  "in_game_audio_verified": false,
-  "gameplay_verified": false,
-  "game_applied": false,
-  "github_pushed": false,
-  "startup_checks": [
-    {
-      "kind": "python",
-      "passed": true,
-      "output": "{\"passed\": true, \"tk\": true, \"version\": \"6.4.15-local.24\", \"portable\": true, \"game_writes\": false}"
-    },
-    {
-      "kind": "launcher",
-      "passed": true,
-      "output": ""
-    }
-  ]
+  "version": "6.4.15-local.25-test.2",
+  "targeted_gameplay_passes": [
+    "Moving-wall passage",
+    "Vic Viper in fr02",
+    "Jehuty Ver.2 in fr04g",
+    "Inhert in ba02",
+    "Viola AI rescue in Boss Sequence"
+  ],
+  "isolated_installer_apply_restore_files": 354,
+  "offline_boss_forms": 15,
+  "offline_unique_boss_sequence_replacements": 8,
+  "offline_boss_hp_targets": 29,
+  "ranged_pressure_offline_passed": true,
+  "full_gameplay_verified": false
 }
