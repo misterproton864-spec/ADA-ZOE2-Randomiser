@@ -1,16 +1,16 @@
 import portable_paths as _portable
 """Windows seed utility. Process completion and installation evidence are separate."""
 import json, os, secrets, subprocess, time
+from automatic_attachment import launch_applied_game, start as start_attachment_watcher
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 from boss_install_guard import console_python
-from install_state import read, commit, save
+from install_state import read, save
 from build_info import BUILD_ID, VERSION
 from settings_contract import DEFAULTS,normalise,effective,save_profile,load_profile,PRESET_OVERRIDES,preset_settings
 from attachment_state import inspect as inspect_attachment
 from randomizer_settings import ENEMIES,DEFAULT_WEIGHTS,LOCKED_ENEMIES,BOSSES,DEFAULT_BOSSES,WEAPONS,HIDDEN_AUMAAN,JEHUTY_VARIANTS,enemy_weights,boss_selection,weapon_selection
-from experimental_bosses import NEITH_LABEL,neith_selection,neith_status,neith_readiness,require_neith_available
 ROOT=_portable.STATE
 BUILD_ROOT=Path(str(_portable.BUILD_ROOT))
 ATTACH_LOG_ROOT=Path(str(_portable.HOME / 'diagnostics'))
@@ -20,9 +20,8 @@ def main():
  ada_mode=tk.StringVar(value='semi');density=tk.BooleanVar(value=False)
  seed=tk.StringVar(value='zoe2-'+secrets.token_hex(8));status=tk.StringVar(value='Portable beta: choose settings, Build, then Apply. New changes need gameplay testing.')
  preview_mode=(ROOT/'tester-preview.json').is_file()
- if preview_mode:status.set('Tester controls preview • Game builds, installation and helpers are unavailable. Neith original-AI port is in progress.')
+ if preview_mode:status.set('Tester controls preview • Game builds, installation and helpers are unavailable.')
  viola=tk.BooleanVar(value=DEFAULTS['include_viola_ai'])
- neith=tk.BooleanVar(value=False)
  levels=tk.BooleanVar(value=False)
  native_bosses=tk.BooleanVar(value=False)
  music=tk.BooleanVar(value=True);ada=tk.BooleanVar(value=True);chance=tk.IntVar(value=20)
@@ -48,7 +47,7 @@ def main():
   for ident,value in weapons.items():value.set(ident in settings['enabled_subweapons'])
   viola.set(settings.get('include_viola_ai',False));levels.set(settings.get('randomise_enemy_levels',False))
   native_bosses.set(settings.get('boss_mode','shuffle_test')=='native')
-  neith.set(settings['include_neith_experimental']);music.set(settings['randomise_music']);ada.set(settings['randomise_ada'])
+  music.set(settings['randomise_music']);ada.set(settings['randomise_ada'])
   ada_mode.set(settings['ada_mode']);density.set(settings['enemy_density_multiplier']==1.5)
   chance.set(settings['metatron_subweapon_chance_percent']);inhert.set(settings['include_inhert_experimental'])
   spider.set(settings['include_spider_experimental']);mosquito.set(settings['include_mosquito_experimental'])
@@ -64,7 +63,7 @@ def main():
  except (OSError,ValueError,KeyError) as ex:status.set('Saved settings could not be loaded: '+str(ex))
  ttk.Label(app,text='ZOE2 Randomiser',font=('Segoe UI',19)).pack(pady=(15,6))
  ttk.Label(app,text='Boss shuffle available: registration/proximity fixes; Inhert and Viola AI experimental. Live testing required.').pack()
- if preview_mode:ttk.Label(app,text='CONTROLS PREVIEW — no playable Neith fight or game installation is included').pack()
+ if preview_mode:ttk.Label(app,text='CONTROLS PREVIEW — game installation is unavailable').pack()
  line=ttk.Frame(app);line.pack(fill='x',padx=20,pady=14)
  ttk.Label(line,text='Seed:').pack(side='left');ttk.Entry(line,textvariable=seed,width=64).pack(side='left',padx=10)
  preset=tk.StringVar(value='Custom')
@@ -82,7 +81,7 @@ def main():
  preset_picker.bind('<<ComboboxSelected>>',select_preset)
  def mark_custom(*_):
   if preset.get()!='Custom':preset.set('Custom')
- for setting in (ada_mode,density,viola,neith,levels,native_bosses,music,ada,chance,inhert,spider,
+ for setting in (ada_mode,density,viola,levels,native_bosses,music,ada,chance,inhert,spider,
                  mosquito,valley,ensure_mosquito,repeats,sequence,survival,extra,enemy_health,
                  boss_health,*weights.values(),*bosses.values(),*weapons.values()):
   setting.trace_add('write',mark_custom)
@@ -126,7 +125,7 @@ def main():
  ttk.Label(enemy_tab,text='Enemy health:').grid(row=12,column=0,padx=10,pady=5,sticky='w')
  for column,value,label in ((1,1,'Normal'),(2,2,'Double'),(3,3,'Triple')):
   ttk.Radiobutton(enemy_tab,text=label,variable=enemy_health,value=value).grid(row=12,column=column,pady=5,sticky='w')
- ttk.Label(enemy_tab,text='Health choices take effect after Attach at the game main menu.').grid(row=13,column=0,columnspan=8,padx=10,pady=3,sticky='w')
+ ttk.Label(enemy_tab,text='Health choices take effect once the helpers attach at the game main menu.').grid(row=13,column=0,columnspan=8,padx=10,pady=3,sticky='w')
  for index,name in enumerate(name for name in bosses if name not in (HIDDEN_AUMAAN,*JEHUTY_VARIANTS)):
   ttk.Checkbutton(boss_tab,text='Inhert (requires experimental opt-in)' if name=='Inhert' else name,variable=bosses[name]).grid(row=index//3,column=index%3,sticky='w',padx=12,pady=4)
  ttk.Checkbutton(boss_tab,text=HIDDEN_AUMAAN+' (experimental)',variable=bosses[HIDDEN_AUMAAN]).grid(row=14,column=0,columnspan=3,sticky='w',padx=12,pady=4)
@@ -137,14 +136,10 @@ def main():
  ttk.Checkbutton(boss_tab,text='Include Inhert as opponent (experimental: arena testing needed)',variable=inhert).grid(row=7,column=0,columnspan=3,sticky='w',padx=12,pady=4)
  ttk.Checkbutton(boss_tab,text='Allow repeated identities after compatible pool exhaustion (explicit override)',variable=repeats).grid(row=8,column=0,columnspan=3,sticky='w',padx=12,pady=4)
  ttk.Label(boss_tab,text='Vic Viper movement, reachability and clone-death fixes apply automatically.').grid(row=9,column=0,columnspan=3,sticky='w',padx=12,pady=4)
- ttk.Checkbutton(boss_tab,text='Randomise Boss Sequence (experimental; requires Inhert enabled)',variable=sequence).grid(row=10,column=0,columnspan=3,sticky='w',padx=12,pady=4)
+ ttk.Checkbutton(boss_tab,text='Randomise Boss Sequence (keeps native Zakat and Inhert)',variable=sequence).grid(row=10,column=0,columnspan=3,sticky='w',padx=12,pady=4)
  ttk.Label(boss_tab,text='Boss health:').grid(row=11,column=0,padx=12,pady=4,sticky='w')
  for index,value,label in ((0,1,'Normal'),(1,1.5,'1.5×'),(2,2,'Double'),(3,3,'Triple')):
   ttk.Radiobutton(boss_tab,text=label,variable=boss_health,value=value).grid(row=12+index//2,column=index%2,padx=12,pady=4,sticky='w')
- ttk.Checkbutton(boss_tab,text=NEITH_LABEL,variable=neith).grid(row=4,column=0,columnspan=3,sticky='w',padx=12,pady=4)
- neith_info=tk.StringVar(value=neith_status())
- neith.trace_add('write',lambda *_:neith_info.set(neith_status(neith.get())))
- ttk.Label(boss_tab,textvariable=neith_info,wraplength=1000).grid(row=5,column=0,columnspan=3,padx=12,pady=4,sticky='w')
  ttk.Label(boss_tab,text='No-repeat Story Mode uses all 15 boss forms, including both Phobos clone slots. Zakat stays original.',wraplength=1000).grid(row=6,column=0,columnspan=3,pady=5)
  def update_boss_controls(*_):
   for widget in boss_tab.winfo_children():
@@ -162,7 +157,7 @@ def main():
  ttk.Label(footer,textvariable=status,wraplength=960).pack(side='bottom',padx=20,pady=8)
  output=tk.Text(app,height=19,wrap='word');output.pack(fill='both',expand=True,padx=20,pady=6)
  controls=[]
- def launch(args,path,completion):
+ def launch(args,path,completion,show_build_progress=False):
   nonlocal process,logfiles,handles
   if process and process.poll() is None:return
   path.parent.mkdir(parents=True,exist_ok=True)
@@ -175,9 +170,21 @@ def main():
    for handle in handles:handle.close()
    status.set('Could not start process: '+str(ex));return
   for button in controls:button.configure(state='disabled')
+  displayed=None
   def poll():
+   nonlocal displayed
    text='\n'.join(str(p)+'\n'+p.read_text(encoding='utf-8',errors='replace') for p in logfiles)
-   output.delete('1.0','end');output.insert('1.0',text);output.see('end')
+   if text!=displayed:
+    displayed=text
+    output.delete('1.0','end');output.insert('1.0',text);output.see('end')
+    if show_build_progress:
+     latest=next((line[15:] for line in reversed(text.splitlines()) if line.startswith('BUILD PROGRESS ')),None)
+     if latest:
+      try:phase=json.loads(latest)
+      except json.JSONDecodeError:pass  # The process may still be writing its latest line.
+      else:
+       minutes,seconds=divmod(int(phase['elapsed_seconds']),60)
+       status.set(phase['stage']+f' ({minutes}:{seconds:02d} elapsed at stage start)')
    if process.poll() is None:app.after(700,poll);return
    code=process.returncode
    for handle in handles:handle.close()
@@ -188,6 +195,7 @@ def main():
  def build(reroll=False,apply_after=False):
   nonlocal current
   if preview_mode:messagebox.showinfo('Controls preview','This archive tests the controls only. A gameplay build is not included.');return
+  build_started=time.perf_counter()
   if reroll:seed.set('zoe2-'+secrets.token_hex(8))
   value=seed.get()
   if not value.strip():messagebox.showerror('Seed required','Enter a seed.');return
@@ -211,64 +219,58 @@ def main():
    if not result.get('installable'):
     status.set('Diagnostic candidate built; installation BLOCKED. '+'; '.join(result.get('blocked_reasons',[])));return
    status.set('Built '+result['seed']+' • STAGE '+result['archive_sha256'][:16])
-   if apply_after:install()
-  launch(args,BUILD_ROOT/(folder.name+'.log'),done)
- def install(restore=False):
-  nonlocal current
-  if preview_mode:messagebox.showinfo('Controls preview','Game installation and restore are unavailable in this controls preview.');return
-  state_path=ROOT/'last-applied.json';prior=read(state_path) if state_path.exists() else {}
-  target=Path(prior['package']) if restore and prior.get('package') else current
-  if target is None:messagebox.showinfo('Build required','Build a seed first.');return
-  if not restore:
-   try:
-    selected_settings=current_settings()
-    require_neith_available(effective(selected_settings)['applied']['include_neith_experimental'])
-   except (ValueError,tk.TclError) as ex:messagebox.showerror('Check randomisation settings',str(ex));return
-   result=read(target/'build-result.json')
-   if result.get('build_id')!=BUILD_ID:
-    messagebox.showerror('Rebuild required','This package was generated by an older revision. Build the seed again to include the current fixes.');return
-   if result['seed']!=seed.get():messagebox.showerror('Build selected seed','The seed changed. Build it first.');return
-   if selected_settings!=normalise(read(target/'randomisation-settings.json')):
-    messagebox.showerror('Build selected settings','The settings changed. Build the seed with the selected settings first.');return
-   if not result.get('installable',False):
-    reason='\n'.join(result.get('blocked_reasons') or ['This build has not passed its installation checks.'])
-    guidance='\n\nChoose your intended settings and use Build selected seed again. This existing package will stay unchanged.'
-    if any('No-repeat story policy' in item for item in result.get('blocked_reasons',[])):
-     guidance='\n\nEnable enough boss forms for a no-repeat run, or select the explicit repeat override.'
-    status.set('Apply blocked before validation. '+reason)
-    output.delete('1.0','end');output.insert('1.0',reason+guidance)
-    messagebox.showerror('Build cannot be applied',reason+guidance);return
-   if (target/'randomisation-settings.json').is_file():
-    try:
-     desired=current_settings()
-     require_neith_available(effective(desired)['applied']['include_neith_experimental'])
-    except (ValueError,tk.TclError) as ex:messagebox.showerror('Check randomisation settings',str(ex));return
-    if normalise(read(target/'randomisation-settings.json'))!=desired:messagebox.showerror('Rebuild required','The randomisation settings changed. Build this seed again before applying.');return
-   if result.get('build_id')!=BUILD_ID or not (target/'build-provenance.json').is_file():
-    messagebox.showerror('Rebuild required','This legacy build has no current generation provenance. Build again; editing metadata cannot upgrade it.');return
-   # Do not rewrite any generated script on Apply.
-   # Known blocked builds stop above. Eligible builds still receive a fresh
-   # installer preflight before backup or game-file writes.
-  current=target
-  status.set('Restoring and verifying previous files…' if restore else 'Fresh full-build preflight, then backup and installation…')
-  args=['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(target/'Install-preview.ps1'),'-GamePath',str(_portable.game())]
-  if restore:args.append('-Restore')
+   if apply_after:install(build_started)
+  launch(args,BUILD_ROOT/(folder.name+'.log'),done,show_build_progress=True)
+ def install(build_started=None):
+  if preview_mode:return
+  if current is None:messagebox.showinfo('Build required','Build a seed first.');return
+  target=current
+  result=read(target/'build-result.json')
+  if result.get('build_id')!=BUILD_ID or result['seed']!=seed.get():
+   messagebox.showerror('Rebuild required','Build the selected seed with this release before applying.');return
+  try:
+   if current_settings()!=normalise(read(target/'randomisation-settings.json')):
+    raise ValueError('The settings changed. Build the seed again before applying.')
+  except (ValueError,tk.TclError) as ex:
+   messagebox.showerror('Check randomisation settings',str(ex));return
+  if not result.get('installable'):
+   messagebox.showerror('Build cannot be applied','\n'.join(result.get('blocked_reasons',[])));return
+  status.set('Applying seed directly to the existing Steam files.')
+  args=[str(console_python()),'-u',str(Path(__file__).with_name('deploy_seed.py')),'--package',str(target)]
   def done(code):
-   nonlocal current
    if code:
-    result=read(target/'build-result.json') if not restore else {}
-    reasons=result.get('blocked_reasons',[]) if not result.get('installable',True) else []
-    status.set('Apply did not install this seed. '+('; '.join(reasons) if reasons else 'Installer stopped (exit '+str(code)+'). See stdout/stderr and the journal.'))
+    status.set('Apply stopped. See the log. If an in-place write was interrupted, verify game files in Steam.')
     return
-   commit(ROOT,target,prior,restore)
-   if restore:
-    restored=read(state_path) if state_path.is_file() else {}
-    current=Path(restored['package']) if restored.get('package') else None
-    if current:
-     restored_build=read(current/'build-result.json');seed.set(restored_build['seed'])
-     save(ROOT/'last-built.json',dict(package=str(current),seed=restored_build['seed']))
-   status.set('Previous files restored; game and backup hashes verified.' if restore else 'Installed and verified. Launch Steam, stop at main menu, then click Attach at main menu.')
-  launch(args,target/('restore.log' if restore else 'apply.log'),done)
+   receipt=read(target/'installation-journal.json')
+   if receipt['status']!='installed' or receipt['seed']!=result['seed']:
+    raise ValueError('The install receipt does not match the selected seed')
+   elapsed=f"Applied and verified in {receipt['apply_seconds']:.2f} s."
+   if build_started is not None:
+    elapsed+=f" Build and Apply took {time.perf_counter()-build_started:.1f} s."
+   if build_started is None:
+    status.set(elapsed+' Launch ZOE2 through Steam. The watcher will attach at the main menu.')
+    return
+   try:
+    launch_applied_game(ROOT,target,result['seed'])
+   except (OSError, ValueError, KeyError) as ex:
+    status.set(elapsed+' Steam launch could not start: '+str(ex))
+    return
+   status.set(elapsed+' Starting ZOE2. Leave it at the main menu until attachment is verified.')
+   deadline=time.monotonic()+300
+   def attachment_status():
+    try:
+     attached=read(target/'last-attachment.json')
+     manifest=read(target/'manifest.json')
+     if (attached['stage_sha256']==result['archive_sha256']
+         and attached['helper_count']==len(manifest['runtime_helpers'])):
+      status.set(elapsed+' All helpers attached. You can load a save.')
+      return
+    except (OSError, ValueError, KeyError, TypeError):
+     pass
+    if time.monotonic()<deadline:app.after(1500,attachment_status)
+    else:status.set(elapsed+' Attachment is still unconfirmed. See the background attachment log.')
+   app.after(1500,attachment_status)
+  launch(args,target/'apply.log',done)
  def attach():
   if preview_mode:messagebox.showinfo('Controls preview','No game build or runtime helpers are included in this controls preview.');return
   report=inspect_attachment(ROOT,current)
@@ -279,6 +281,9 @@ def main():
    output.delete('1.0','end');output.insert('1.0',json.dumps(report,indent=2))
    messagebox.showerror('Seed is not installed',report['message']);return
   target=Path(report['package'])
+  if b'$RequireTitle' in (target/'runtime/Attach-Full-Preview.ps1').read_bytes():
+   status.set('The background watcher handles attachment for this seed. Leave the game at its main menu.')
+   return
   # The helper verifies its own supported executable and main-menu requirements.
   args=['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(target/'runtime/Attach-Full-Preview.ps1'),'-AtMainMenu','-GamePath',report['game_root']]
   launch(args,ATTACH_LOG_ROOT/'attach-ui.log',lambda code:status.set('Attachment finished for '+report['recorded_seed']+'; inspect every helper result above.' if code==0 else 'Attachment failed. Keep the log and remain at the main menu.'))
@@ -288,25 +293,25 @@ def main():
   selected=boss_selection([n for n,v in bosses.items() if v.get()],viola.get())
   eligible={'Ardjet','Nephtis','Anubis','Vic Viper','Jehuty'}|({'Inhert'} if inhert.get() else set())
   if not native and not any(BOSSES[n] in eligible for n in selected):raise ValueError('Enable an eligible replacement boss. Inhert requires its experimental checkbox.')
-  return normalise(dict(boss_mode='native' if native else 'shuffle_test',repeat_rule='compatible_exhaustion' if repeats.get() else 'no_repeat',enemy_percentages=enemy_weights({n:v.get() for n,v in weights.items()}),enabled_bosses=selected,enabled_subweapons=weapon_selection([i for i,v in weapons.items() if v.get()]),include_viola_ai=viola.get(),randomise_enemy_levels=levels.get(),include_neith_experimental=neith_selection(neith.get()),randomise_music=music.get(),randomise_ada=ada.get(),ada_mode=ada_mode.get(),enemy_density_multiplier=1.5 if density.get() else 1,metatron_subweapon_chance_percent=chance.get(),include_inhert_experimental=inhert.get(),include_spider_experimental=spider.get(),include_mosquito_experimental=mosquito.get(),valley_viper_test=valley.get(),ensure_mosquito_replacements=ensure_mosquito.get(),randomise_boss_sequence=sequence.get(),randomise_survival=survival.get(),randomise_extra_missions=extra.get(),enemy_health_multiplier=enemy_health.get(),boss_health_multiplier=boss_health.get()))
+  return normalise(dict(boss_mode='native' if native else 'shuffle_test',repeat_rule='compatible_exhaustion' if repeats.get() else 'no_repeat',enemy_percentages=enemy_weights({n:v.get() for n,v in weights.items()}),enabled_bosses=selected,enabled_subweapons=weapon_selection([i for i,v in weapons.items() if v.get()]),include_viola_ai=viola.get(),randomise_enemy_levels=levels.get(),randomise_music=music.get(),randomise_ada=ada.get(),ada_mode=ada_mode.get(),enemy_density_multiplier=1.5 if density.get() else 1,metatron_subweapon_chance_percent=chance.get(),include_inhert_experimental=inhert.get(),include_spider_experimental=spider.get(),include_mosquito_experimental=mosquito.get(),valley_viper_test=valley.get(),ensure_mosquito_replacements=ensure_mosquito.get(),randomise_boss_sequence=sequence.get(),randomise_survival=survival.get(),randomise_extra_missions=extra.get(),enemy_health_multiplier=enemy_health.get(),boss_health_multiplier=boss_health.get()))
  def export_settings():
   try:
    settings=current_settings()
   except (ValueError,tk.TclError) as ex:messagebox.showerror('Check randomisation settings',str(ex));return
   chosen=filedialog.asksaveasfilename(parent=app,title='Save seed settings for tester report',initialdir=str(ROOT),defaultextension='.json',filetypes=[('Seed settings','*.json')])
   if chosen:
-   save(chosen,dict(format=1,build_id=BUILD_ID,seed=seed.get(),settings=settings,neith=neith_readiness(),controls_preview=preview_mode,gameplay_verified=False))
+   save(chosen,dict(format=1,build_id=BUILD_ID,seed=seed.get(),settings=settings,controls_preview=preview_mode,gameplay_verified=False))
    status.set('Seed settings saved: '+chosen)
- def restore_vanilla():
-  from vanilla_restore_ui import start
-  start(app,launch,ROOT,status,preview_mode)
- actions=[('Build selected seed',build),('REROLL + Build',lambda:build(True)),('REROLL + Build + Apply',lambda:build(True,True)),('Apply build',install),('Restore previous',lambda:install(True)),('Restore game to vanilla',restore_vanilla),('Open build folder',openfolder)]
+ actions=[('Build selected seed',build),('REROLL + Build',lambda:build(True)),
+          ('REROLL + Build + Apply',lambda:build(True,True)),('Apply build',install),
+          ('Open build folder',openfolder)]
  for label,action in actions:
   button=ttk.Button(buttons,text=label,command=action);button.pack(side='left',padx=3);controls.append(button)
   if preview_mode and label!='Open build folder':button.configure(state='disabled')
  utilities=ttk.Frame(footer);utilities.pack(pady=5)
- button=ttk.Button(utilities,text='Attach at main menu',command=attach);button.pack(side='left',padx=5);controls.append(button)
- if preview_mode:button.configure(state='disabled')
+ attach_button=ttk.Button(utilities,text='Attach older seed manually',command=attach)
+ attach_button.pack(side='left',padx=5);controls.append(attach_button)
+ if preview_mode:attach_button.configure(state='disabled')
  ttk.Button(utilities,text='Export seed settings',command=export_settings).pack(side='left',padx=5)
  def bug_report():
   chosen=filedialog.asksaveasfilename(parent=app,title='Export bug report (no game files or saves)',defaultextension='.zip',filetypes=[('Bug report ZIP','*.zip')])
@@ -345,7 +350,7 @@ def main():
  def persist(*_):
   try:save_profile(ROOT/'preferences.json',current_settings())
   except (OSError,ValueError,tk.TclError):pass
- for variable in [*weights.values(),*bosses.values(),*weapons.values(),ada_mode,density,viola,neith,levels,native_bosses,music,ada,chance,inhert,spider,mosquito,repeats,valley,ensure_mosquito,sequence,survival,extra,enemy_health,boss_health]:variable.trace_add('write',persist)
+ for variable in [*weights.values(),*bosses.values(),*weapons.values(),ada_mode,density,viola,levels,native_bosses,music,ada,chance,inhert,spider,mosquito,repeats,valley,ensure_mosquito,sequence,survival,extra,enemy_health,boss_health]:variable.trace_add('write',persist)
  def close():
   if process and process.poll() is None:status.set('An operation is still running. Wait for its result before closing the utility.');return
   persist()
@@ -357,6 +362,11 @@ def main():
   if not report['ready']:
    status.set('Nothing attached. Installation needs attention; see the details above.')
    output.insert('1.0',report['message']+'\n')
+ if not preview_mode:
+  try:
+   start_attachment_watcher()
+  except OSError as ex:
+   status.set('Could not start background attachment: '+str(ex))
  app.after(100,initial_installation_status)
  app.mainloop()
 if __name__=='__main__':main()

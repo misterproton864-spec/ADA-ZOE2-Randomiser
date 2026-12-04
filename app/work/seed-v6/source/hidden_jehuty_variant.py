@@ -41,6 +41,38 @@ _FRAME_FLOW_PREFIX = {
     'jeh_naked': 'jeh_naked',
 }
 
+# The CPU factory hashes a J-prefixed name from the executable. These
+# null-terminated suffixes have no resource ID in the stock archive.
+_CPU_MODEL = {
+    'Normal Jehuty': (0x140d1f0c1, 'jef_def_end.mdz'),
+    'Jehuty Ver.2': (0x140d1f0c1, 'jef_def_end.mdz'),
+    'Damaged Jehuty': (0x140d1f0a9, 'jef_brk_end.mdz'),
+    'Naked Jehuty': (0x140d25c6f, 'j_tr_ab_bk.mdz'),
+}
+
+def cpu_visual_keys(variant, texture):
+    from archive_tools import strcode32
+    model_name=_CPU_MODEL[variant][1]
+    return (f'{strcode32(model_name):08x}.mdz', f'{strcode32("ada_cpu_"+texture):08x}.tex')
+
+def separate_cpu_visuals(variant, info, donor):
+    model_key,texture_key=cpu_visual_keys(variant,info['texture'])
+    original=struct.pack('<I',int(info['texture'][:8],16))
+    replacement=struct.pack('<I',int(texture_key[:8],16))
+    result={}
+    # MDZ's texture-bank reference is at 32. TEX's bank ID is at 16.
+    for key,source,offset in ((model_key,info['model'],32),(texture_key,info['texture'],16)):
+        data=donor[source]
+        if data[offset:offset+4]!=original or data.count(original)!=1:
+            raise ValueError('Unexpected Jehuty texture bank reference: '+source)
+        result[key]=data[:offset]+replacement+data[offset+4:]
+    return result,texture_key
+
+def verify_cpu_visual_ids(archive, frames):
+    keys={key[:8] for name,info in frames.items() for key in cpu_visual_keys(name,info['texture'])}
+    original={row['name'][:8] for stage in archive.stages for group in archive.groups(stage) for row in group['files']}
+    if keys & original:raise ValueError('CPU Jehuty resource ID already exists in the original archive')
+
 
 def frame_flows(stage):
     from archive_tools import strcode32
@@ -165,7 +197,7 @@ def runtime_stages(hidden, rows, *, all_frames=False):
             if all_frames or name != 'Naked Jehuty'}
 
 
-def install_adapter(out, stages, exe):
+def install_adapter(out, stages, exe, *, separate_visual_stages=()):
     import portable_paths
     from beta_support import EXE
 
@@ -194,6 +226,10 @@ def install_adapter(out, stages, exe):
             raise ValueError('Invalid Jehuty target arena')
         native_edits(read, name)
         model, _, flags = _FRAMES[name]
+        if stage in separate_visual_stages:
+            model,alias=_CPU_MODEL[name]
+            if read(model,len(alias)+1)!=alias.encode('ascii')+b'\0':
+                raise ValueError('CPU Jehuty model lookup string differs')
         rules.append(f'new Frame("{stage}", 0x{model:x}L, 0x{(_HIDDEN_FIGHT_FLAG | flags):x}UL)')
     source = Path(__file__).with_name('HiddenJehutyAdapter.cs').read_text()
     output = Path(out)/'runtime'/HELPER

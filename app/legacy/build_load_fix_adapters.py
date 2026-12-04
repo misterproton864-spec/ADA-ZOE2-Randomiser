@@ -6,7 +6,13 @@ root=Path.cwd();source=(root/'FakeAnubisDamageAdapter.cs').read_text()
 rows=json.loads((root/'music-bank-address-audit.json').read_text())['rows']
 audit=json.loads((root/'music-bank-address-audit.json').read_text())
 archive=Path(sys.argv[1]) if len(sys.argv)>1 else root/'Full-Randomiser-Preview-v1.2-Randomised-Boss-Fix/STAGE.DAT'
-assert audit['modified_stage_sha256']==sha(archive),'Re-audit music sectors after changing STAGE.DAT'
+if len(sys.argv)>2:
+ from archive_tools import sha as archive_sha
+ from stage_instructions import StageInstructions
+ stage_hash=archive_sha(StageInstructions(archive.parent,sys.argv[2]))
+else:
+ stage_hash=sha(archive)
+assert audit['modified_stage_sha256']==stage_hash,'Re-audit music sectors after changing STAGE.DAT'
 mp={}
 for r in rows:
  a,b=r['modified_sector'],r['original_sector']

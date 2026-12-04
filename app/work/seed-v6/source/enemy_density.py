@@ -9,7 +9,7 @@ TYPES=frozenset((31,32,40,41,42,43))
 STAGES=frozenset(('ds00','ds02','wn00','cy01','ex01','ef03','fr01','ds00g','ds01g'))
 MAX_TOTAL=64
 def sha(b):return hashlib.sha256(b).hexdigest()
-def apply_stage(stage,files,seed):
+def apply_stage(stage,files,seed,*,limit_deimos_storage=False):
  original=dict(files);out=dict(files);edits=[];storage=[];skipped=[]
  if stage not in STAGES:return out,dict(stage=stage,changed=False,reason='Story, boss, tutorial, ship or rescue/objective boundary protected')
  # The moving-wall descent uses narrow combat volumes and native kill gates.
@@ -52,6 +52,20 @@ def apply_stage(stage,files,seed):
  for name,pos,typ,n in slots:extras[name,pos]=n//2;remaining-=n//2
  odd=sorted((s for s in slots if s[3]%2),key=lambda s:hashlib.sha256((str(seed)+'\0density-rounding\0'+stage+'/'+s[0]+'/'+str(s[1])).encode()).digest())
  for name,pos,typ,n in odd[:remaining]:extras[name,pos]+=1
+ # Deimos pool constructors read one ENE row per allocated actor. Keep
+ # their reads within the authored rows while retaining as many extras
+ # as possible from the existing proportional allocation.
+ if limit_deimos_storage and stage=='ds00':
+  records=min(count for _,count,_ in ene)
+  native_capacity=max(a['value'] for sites in managers.values() for _,a in sites)
+  if max(native_capacity,max(totals.values(),default=0))>records:
+   return out,dict(stage=stage,changed=False,reason='Deimos pool already exceeds authored ENE rows')
+  available={typ:records-totals[typ] for typ in managers}
+  for name,pos,typ,n in slots:
+   extra=min(extras[name,pos],available[typ])
+   extras[name,pos]=extra
+   available[typ]-=extra
+  wanted=sum(extras.values())
  for name,pos,typ,n in slots:
   extra=extras[name,pos]
   if not extra:continue
@@ -79,11 +93,15 @@ def apply(stock,updates,settings,seed):
  reports=[]
  for stage in sorted(STAGES):
   if stage not in stock.stages:continue
-  files=payloads(stock,stage);files.update(updates.get(stage,{}));new,report=apply_stage(stage,files,seed);reports.append(report)
+  files=payloads(stock,stage);files.update(updates.get(stage,{}));new,report=apply_stage(stage,files,seed,limit_deimos_storage=True)
+  if stage=='ds00':
+   from deimos_storage_guard import validate
+   validate(new)
+  reports.append(report)
   if report['changed']:updates[stage]=new
  total=sum(r.get('extra_enemies',0) for r in reports)
  if not total:raise ValueError('No qualified 1.5x enemy groups exist for these settings')
- return dict(enabled=True,multiplier=1.5,stages=reports,extra_enemies=total,experimental=True,gameplay_verified=False)
+ return dict(enabled=True,multiplier=1.5,storage_policy=1,stages=reports,extra_enemies=total,experimental=True,gameplay_verified=False)
 def strip_file(report,name,data):
  if not report.get('changed'):return data
  if name not in report['output_hashes']:return data
@@ -100,15 +118,21 @@ def strip_file(report,name,data):
  return bytes(b)
 def verify(stock,actual,manifest):
  from mixed_boss_catalog import payloads
+ # Verify actual resources independently of density metadata, including legacy policies.
+ if 'ds00' in actual.stages:
+  from deimos_storage_guard import validate
+  validate(payloads(actual,'ds00'))
  settings=manifest['settings'];saved=manifest.get('enemy_density')
  if settings.get('enemy_density_multiplier',1)==1:
   if saved!=dict(enabled=False,multiplier=1,stages=[],extra_enemies=0,gameplay_verified=False):raise ValueError('Disabled density report differs')
   return lambda stage,name,data:data
+ policy=saved.get('storage_policy',0)
+ if type(policy) is not int or policy not in (0,1):raise ValueError('Unknown density storage policy')
  reports={r['stage']:r for r in saved['stages']}
  if set(reports)!=STAGES&set(stock.stages):raise ValueError('Density stage set differs')
  for stage,report in reports.items():
   files=payloads(actual,stage);base={n:strip_file(report,n,b) for n,b in files.items()}
-  expected,proof=apply_stage(stage,base,manifest['seed'])
+  expected,proof=apply_stage(stage,base,manifest['seed'],limit_deimos_storage=policy==1)
   if expected!=files or proof!=report:raise ValueError('Density reconstruction differs: '+stage)
  if saved['extra_enemies']!=sum(r.get('extra_enemies',0) for r in reports.values()):raise ValueError('Density totals differ')
  return lambda stage,name,data:strip_file(reports.get(stage,{}),name,data)

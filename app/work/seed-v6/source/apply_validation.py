@@ -8,7 +8,7 @@ import portable_paths as _portable
 import argparse, json, sys, traceback, uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from archive_tools import sha
+from archive_tools import sha,seed_stage
 
 from build_info import BUILD_ID
 def validate(package, require_policy=True):
@@ -19,7 +19,8 @@ def validate(package, require_policy=True):
     p = Path(package).resolve()
     read = lambda name: json.loads((p/name).read_text(encoding='utf-8-sig'))
     result, manifest, plan = (read(n) for n in ('build-result.json','manifest.json','installation-plan.json'))
-    if result['seed'] != manifest['seed'] or result['archive_sha256'] != sha(p/'STAGE.DAT'):
+    stage_hash=sha(seed_stage(p))
+    if result['seed'] != manifest['seed'] or result['archive_sha256'] != stage_hash:
         raise ValueError('Build seed/archive provenance mismatch')
     provenance = p/'build-provenance.json'
     if provenance.exists():
@@ -35,7 +36,9 @@ def validate(package, require_policy=True):
     for row in plan['files']:
         source = (p/row['package_path']).resolve()
         if not source.is_relative_to(p): raise ValueError('Package payload escapes package directory')
-        if not source.is_file() and (p/'compact-payloads.json').is_file():
+        if row['package_path']=='STAGE.DAT':
+            if stage_hash!=row['patched_sha256']:raise ValueError('Stage payload checksum mismatch')
+        elif not source.is_file() and (p/'compact-payloads.json').is_file():
             from compact_payloads import virtual_sha
             recipes=read('compact-payloads.json')['files']
             matches=[r for r in recipes if r['file']==row['package_path']]

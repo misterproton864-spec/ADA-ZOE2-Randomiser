@@ -7,6 +7,7 @@ import json
 import shutil
 import struct
 import subprocess
+from time import perf_counter
 import sys
 from pathlib import Path
 
@@ -18,9 +19,8 @@ from scx_call_arguments import UnresolvedArguments
 from scx_manager_chain_adapter import MANAGER_TYPES
 from native_seed_rules import REGULAR_STAGES,REGULAR_TYPES,HELPERS,PROTECTED,mode
 from randomizer_settings import enemy_weights,enemy_level,weighted_enemy,weapon_selection,boss_selection
-from experimental_bosses import require_neith_available
 from original_inputs import resolve
-from build_info import BUILD_ID,VERSION
+from build_info import APPLY_TARGET_SECONDS,BUILD_ID,VERSION
 
 SOURCE=Path(__file__).resolve().parent
 GAME=Path(str(_portable.game()))
@@ -47,14 +47,29 @@ def record_edit(edits,stage,name,offset,before,after,kind):
     if before!=after:edits.append(dict(stage=stage,file=name,offset=offset,before=before.hex(),after=after.hex(),kind=kind))
 
 
-def generate(seed,directory,settings=None,include_neith_experimental=False):
-    from beta_support import prepare
-    prepare()
+def generate(seed,directory,settings=None):
+    from archive_codec import accelerate_archive
+    with accelerate_archive():
+        return _generate(seed,directory,settings)
+
+
+def _generate(seed,directory,settings):
+    stage_times={}
+    started=stage_started=perf_counter()
+
+    def progress(finished, next_step):
+        nonlocal stage_started
+        now=perf_counter()
+        if finished:
+            stage_times[finished]=round(now-stage_started,3)
+        stage_started=now
+        print('BUILD PROGRESS '+json.dumps(dict(stage=next_step,completed=finished,
+              elapsed_seconds=round(now-started,3),stage_seconds=stage_times.get(finished))),flush=True)
+
     seed=str(seed)
     if not seed.strip():raise ValueError('Seed required')
     from settings_contract import normalise,effective
     options=normalise(settings)
-    if include_neith_experimental:options['include_neith_experimental']=True
     effective_settings=effective(options)
     if effective_settings['blocked']:raise ValueError('; '.join(effective_settings['blocked']))
     profile_mode=mode(options.get('boss_mode','shuffle_test'));boss_test=profile_mode=='shuffle_test'
@@ -65,8 +80,16 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
     applied=effective_settings['applied']
     viola=applied['include_viola_ai']
     selected_bosses=applied['enabled_bosses']
+    if boss_test and applied['repeat_rule']=='no_repeat':
+        from boss_test_profile import schedule
+        schedule(seed,selected_bosses,applied['include_inhert_experimental'],
+                 applied['valley_viper_test'],applied['repeat_rule'])
+    from beta_support import prepare
+    progress(None,'Verify original files')
+    prepared=prepare()
     sources={p.name:sha(p) for p in SOURCE.glob('*.py')}
-    original=resolve(GAME,VAN);stock=Archive(original['stage']['path'])
+    original=resolve(GAME,VAN,verified_inputs=prepared['verified_inputs']);stock=Archive(original['stage']['path'],decoded_cache_bytes=320*1024**2)
+    progress('Verify original files','Plan encounters and rewards')
     print('Original inputs verified; preparing native regular pools.',flush=True)
     directory=Path(directory).resolve()
     if not directory.is_relative_to(Path(str(_portable.BUILD_ROOT)).resolve()):raise ValueError('Build output must stay inside the beta data folder')
@@ -169,7 +192,7 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
         if hidden_stage in updates:raise ValueError('Hidden Jehuty arena already has stage edits')
         updates[hidden_stage]=dict(payloads(stock,hidden_stage),**hidden_imports)
         for label in aliases:aliases[label].update(hidden_jehuty['resources']['atlas_aliases'])
-    side_modes=dict(format=2,seed=seed,boss_sequence=None,survival=None,extra_missions=None,
+    side_modes=dict(format=4,seed=seed,boss_sequence=None,survival=None,extra_missions=None,
                     gameplay_verified=False)
     side_stages=set();side_bosses=[];side_import_stages=set()
     if applied['randomise_survival']:
@@ -212,6 +235,7 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
             for label in aliases:aliases[label].update(battle_aliases[label])
     boss_stages={r['stage'] for r in bosses+side_bosses}
     jehuty_runtime=jehuty_stages(hidden_jehuty,bosses+side_bosses,all_frames=True)
+    story_jehuty=jehuty_stages(None,bosses,all_frames=True)
     def stage_sound(archive,stage):
         result=[]
         for group in archive.groups(stage):
@@ -242,6 +266,7 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
     from enemy_density import apply as apply_density
     density_report=apply_density(stock,updates,applied,seed)
     blocks={}
+    progress('Plan encounters and rewards','Pack stage archive')
     print('Packing updated stage sections:',len(updates),flush=True)
     for stage,files in updates.items():
         before=payloads(stock,stage);changes={n:b for n,b in files.items() if n in before and before[n]!=b}
@@ -255,18 +280,21 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
             ordering.order_model_textures=lambda entries,data:(entries,data,[])
             try:blocks[stage]=rebuild_section(stock,stage,changes,order_motion=False)
             finally:ordering.order_model_textures=previous
-    write_archive(stock,blocks,out/'STAGE.DAT');arc=Archive(out/'STAGE.DAT')
+    from stage_instructions import INDEX as STAGE_INDEX,PAYLOAD as STAGE_PAYLOAD,write as write_stage_instructions
+    from archive_tools import seed_stage
+    write_stage_instructions(stock,blocks,out)
+    arc=Archive(out/'STAGE.DAT',source=seed_stage(out))
     for row in bosses+side_bosses:
         stage=row['stage'];before=stage_sound(stock,stage);added=sound_imports.get(stage,())
         if stage_sound(arc,stage)!=before+list(added):raise ValueError('Boss sound pack readback differs: '+stage)
         row['sound_pack_import']['readback_verified']=True
-    m=dict(format=3,baseline='Hash-pinned original Steam archive',source_sha256=original['stage']['sha256'],
+    m=dict(format=3,original_input_mode=original['source_access'],deploy_mode='in-place',baseline='Hash-pinned original Steam archive',source_sha256=original['stage']['sha256'],
            vanilla_sha256=original['stage']['sha256'],original_music_banks=copy.deepcopy(template['original_music_banks']),
            boss_seed=seed+'/bosses',enemy_seed=seed+'/enemies',subweapon_seed=seed+'/subweapons',
            runtime_launcher='runtime/Attach-Full-Preview.ps1',runtime_hooks_attached=False,
            weapon_manifest=str(out/'subweapon-mapping.json'),full_game_playable=False,
            baseline_game_executable_sha256=template['baseline_game_executable_sha256'])
-    m.update(seed=seed,candidate_seed=seed,patched_sha256=sha(out/'STAGE.DAT'),settings=dict(template['settings'],**options),
+    m.update(seed=seed,candidate_seed=seed,patched_sha256=sha(arc.path),settings=dict(template['settings'],**options),
              boss_changes=bosses,enemy_changes=[dict(stage=r['stage']) for r in coverage if r['randomised']],
              native_enemy_coverage=coverage,opening_enemy_imports=opening_reports,ship_enemy_imports=ship_reports,atlas_aliases=aliases,atlases=[],runtime_helpers=[],
              release_name='v'+VERSION+(' experimental boss-shuffle diagnostic' if boss_test else ' original-boss Normal test seed'),gameplay_verified=False,full_requirements_complete=False,
@@ -275,6 +303,7 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
     m['side_modes']=side_modes
     m['side_mode_stages']=sorted(side_stages)
     if hidden_jehuty:m['hidden_jehuty_assignment']=hidden_jehuty
+    if story_jehuty:m['story_jehuty_visual_stages']=story_jehuty
     if jehuty_runtime:
         m['jehuty_runtime_stages']=jehuty_runtime
         m['jehuty_attack_policy']=ATTACK_POLICY
@@ -307,15 +336,19 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
                        ('native-changes.json',edits),('enemy-mapping.json',enemylog),('boss-mapping.json',bosses),
                        ('side-modes.json',side_modes),
                        ('subweapon-mapping.json',dict(mapping=mapping,files=weaponlog,enabled_pool=weapons,vector_cannon_protected=True))]:save(out/name,value)
+    progress('Pack stage archive','Build audio and runtime helpers')
     print('Generating compatible music, ADA and runtime rewards.',flush=True)
     build_audio(seed,directory,out,original)
     from audio_options import apply as apply_audio_options,helpers as selected_helpers
     apply_audio_options(directory,applied)
     m=json.loads((out/'manifest.json').read_text())
-    if applied['randomise_music']:
+    if applied['randomise_music'] and (out/'audio/beyond-the-bounds.json').is_file():
         m['beyond_the_bounds']=json.loads((out/'audio/beyond-the-bounds.json').read_text())
         m['beyond_the_bounds'].update(included=True,in_music_pool=True)
-    m['music_track_shuffle']['beyond_the_bounds_asset_identified']=True
+        m['music_track_shuffle']['beyond_the_bounds_asset_identified']=True
+    elif applied['randomise_music']:
+        m['beyond_the_bounds']=dict(enabled=False,included=False,in_music_pool=False,
+            reason='The optional donor files do not exist in this Steam installation.')
     for name in ('FakeAnubisDamageAdapter.cs','verify_load_fix_native.py'):
         shutil.copy2(V5/'runtime'/name,out/'runtime'/name)
     sys.path.insert(0,str(W/'progression-v4/source'));import build_candidate as bc
@@ -328,7 +361,7 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
     if m['health_multiplier_runtime']['enabled']:
         helpers.add(HEALTH_HELPER)
     if jehuty_runtime:
-        install_hidden_jehuty(out,jehuty_runtime,_portable.ORIGINALS/'Zoe2Mars.exe')
+        install_hidden_jehuty(out,jehuty_runtime,GAME/'Zoe2Mars.exe',separate_visual_stages=story_jehuty)
         helpers.add(JEHUTY_HELPER)
     if swarm['selected']:
         from mosquito_runtime import build as build_swarms
@@ -357,7 +390,7 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
     from metatron_manifest import manifest as metatron
     save(out/'metatron-counter-manifest.json',metatron(seed,chance=applied['metatron_subweapon_chance_percent'],pool=weapons))
     save(out/'effective-settings.json',effective_settings)
-    for name in ('Attach at main menu.cmd','Install-preview.ps1','Install preview.cmd','Restore previous build.cmd','Capture stuck encounter.cmd','Record progression.cmd'):
+    for name in ('Attach at main menu.cmd','Install-preview.ps1','Capture stuck encounter.cmd','Record progression.cmd'):
         shutil.copy2(V5/name,out/name)
     shutil.copy2(V5/'runtime/Attach-Full-Preview.ps1',out/'runtime/Attach-Full-Preview.ps1')
     from attachment_support import prepare
@@ -368,13 +401,15 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
     script=out/'Install-preview.ps1';script.write_text(allow_new_files(script.read_text()))
     from boss_install_guard import ensure_gate
     ensure_gate(out)
+    progress('Build audio and runtime helpers','Prepare installation files')
+    verified_atlases=None
     files=[dict(relative_path='ZOE2/STAGE.DAT',package_path='STAGE.DAT',expected_before_sha256=sha(GAME/'ZOE2/STAGE.DAT'),patched_sha256=m['patched_sha256'])]
     if boss_test or any(r['files'] for r in opening_reports+ship_reports):
         script=directory/'Build-Atlases.ps1'
         for label in ('main','small'):(out/(label+'-aliases.tsv')).write_text(''.join(k+'\t'+v+'\n' for k,v in sorted(aliases[label].items())))
         from boss_install_guard import ps_quote
         from compact_payloads import prepare_atlases
-        atlas_recipes=prepare_atlases(out,original['atlases'],aliases)
+        atlas_recipes=verified_atlases=prepare_atlases(out,original['atlases'],aliases)
         for item in atlas_recipes:
             name=item['file'];digest=item['patched_sha256']
             files.append(dict(relative_path='atlas/'+name,package_path=name,expected_before_sha256=sha(GAME/'atlas'/name),patched_sha256=digest))
@@ -384,9 +419,12 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
     changed={r['relative_path'] for r in files}
     dependencies=[] if m['atlases'] else [dict(relative_path='atlas/'+n,sha256=r['sha256']) for n,r in original['atlases'].items()]
     dependencies += [dict(relative_path='sound/Windows/'+r['file'],sha256=r['sha256']) for r in m['original_music_banks'] if 'sound/Windows/'+r['file'] not in changed]
-    save(out/'installation-plan.json',dict(format=1,baseline='Current hash-pinned installation; native original build input',files=files,dependencies=dependencies))
+    save(out/'installation-plan.json',dict(
+        format=1,baseline='Current hash-pinned installation; native original build input',
+        apply_target_seconds=APPLY_TARGET_SECONDS,files=files,dependencies=dependencies))
     save(out/'manifest.json',m)
     from validate_native_seed import verify
+    progress('Prepare installation files','Validate encounters and resources')
     print('Reading back resources and protected progression.',flush=True)
     proof=verify(out);m['native_preservation']=proof
     if side_stages:
@@ -398,6 +436,10 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
         boss_proof=validate_bosses(out);m['boss_test_validation']=boss_proof;save(out/'verification-boss-test.json',boss_proof)
     from build_policy import assess
     policy=assess(m,bosses);m['release_policy']=policy;m['preview_ready_for_install']=policy['passed'];save(out/'manifest.json',m)
+    if any(row['expected_before_sha256'] is None for row in files):
+        policy['blockers'].append('This seed needs files absent from the Steam installation. Verify the game files before rebuilding.')
+        policy['passed']=m['preview_ready_for_install']=False
+        save(out/'manifest.json',m)
     (out/'verification').mkdir(exist_ok=True)
     save(out/'verification/native-preservation.json',proof);save(out/'verification/boss-spawn-validation.json',boss_proof if boss_test else proof)
     save(out/'release-policy.json',policy)
@@ -412,7 +454,8 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
     save(out/'build-result.json',result)
     if {p.name:sha(p) for p in SOURCE.glob('*.py')}!=sources:raise ValueError('Source changed while generating; rebuild required')
     from compact_payloads import compact
-    m['compact_storage']=compact(out);save(out/'manifest.json',m)
+    progress('Validate encounters and resources','Verify package and write checksums')
+    m['compact_storage']=compact(out,verified_atlases=verified_atlases);save(out/'manifest.json',m)
     print('Compact seed: atlas instructions saved; full atlas copies removed.',flush=True)
     sealed=['manifest.json','build-result.json','installation-plan.json','Install-preview.ps1','Validate boss spawns.ps1','boss-spawn-check.json',
             'randomisation-settings.json','effective-settings.json','metatron-counter-manifest.json','original-inputs.json','native-changes.json','enemy-mapping.json','boss-mapping.json','side-modes.json','subweapon-mapping.json','release-policy.json',
@@ -424,10 +467,18 @@ def generate(seed,directory,settings=None,include_neith_experimental=False):
     if m['health_multiplier_runtime']['enabled']:sealed+=['health-boss-targets.tsv','runtime/HealthMultiplierAdapter.cs']
     sealed += [r['package_path'] for r in files]+['runtime/'+n for n in sorted(helpers)]
     sealed=[n for n in sealed if (out/n).is_file()]
-    sealed+=['compact-payloads.json','compact-storage.json','runtime/CompactSeedPayload.cs']+[r['header'] for r in m['compact_storage']['files']]
+    sealed+=[STAGE_INDEX,STAGE_PAYLOAD,'compact-payloads.json','compact-storage.json','runtime/CompactSeedPayload.cs']+[r['header'] for r in m['compact_storage']['files']]
     if boss_test:sealed+=['inhert-phase-contract.json']
+    package_hashes={n:sha(out/n) for n in sorted(set(sealed))}
     save(out/'build-provenance.json',dict(format=2,build_id=BUILD_ID,seed=seed,source_snapshot_stable=True,source_hashes=sources,
-                                       package_hashes={n:sha(out/n) for n in sorted(set(sealed))}))
-    save(out/'checksums.json',{p.relative_to(out).as_posix():sha(p) for p in out.rglob('*') if p.is_file() and p.name!='checksums.json'})
+                                       package_hashes=package_hashes))
+    save(out/'checksums.json',{p.relative_to(out).as_posix():package_hashes.get(p.relative_to(out).as_posix()) or sha(p)
+                              for p in out.rglob('*') if p.is_file() and p.name!='checksums.json'})
+    output_bytes=sum(p.stat().st_size for p in directory.rglob('*') if p.is_file())
+    if output_bytes>=500_000_000:
+        shutil.rmtree(directory)
+        raise ValueError(f'Seed was {output_bytes:,} bytes and exceeded the 500 MB limit. Oversized output removed.')
+    progress('Verify package and write checksums','Complete')
+    save(directory/'reports/build-timings.json',dict(format=1,seconds=round(perf_counter()-started,3),stages=stage_times))
     print('BUILD COMPLETE',json.dumps(result),flush=True)
     return result

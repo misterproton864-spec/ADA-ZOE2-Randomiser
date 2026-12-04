@@ -6,7 +6,7 @@ from randomizer_settings import DEFAULT_WEIGHTS,DEFAULT_BOSSES,WEAPONS,enemy_wei
 
 DEFAULTS=dict(boss_mode='shuffle_test',repeat_rule='no_repeat',enemy_percentages=DEFAULT_WEIGHTS,
  enabled_bosses=DEFAULT_BOSSES,enabled_subweapons=list(WEAPONS),include_viola_ai=True,
- include_neith_experimental=False,randomise_enemy_levels=False,randomise_music=True,
+ randomise_enemy_levels=False,randomise_music=True,
  randomise_ada=True,ada_mode='semi',enemy_density_multiplier=1,metatron_subweapon_chance_percent=20,
  randomise_boss_sequence=False,randomise_survival=False,randomise_extra_missions=False,
  enemy_health_multiplier=1,boss_health_multiplier=1,
@@ -31,6 +31,8 @@ def preset_settings(name, repeat_rule):
 def normalise(value=None):
  if value is None:value={}
  if not isinstance(value,dict):raise ValueError('Settings must be a JSON object')
+ # Retire the obsolete key while keeping previously exported profiles usable.
+ value={k:v for k,v in value.items() if k!='include_neith_experimental'}
  unknown=set(value)-set(DEFAULTS)
  if unknown:raise ValueError('Unknown settings (nothing discarded): '+', '.join(sorted(unknown)))
  out=copy.deepcopy(DEFAULTS);out.update(copy.deepcopy(value))
@@ -60,17 +62,14 @@ def effective(value):
  from boss_qualification import exclusion_blockers
  blocked.extend(exclusion_blockers(requested))
  if requested['boss_mode']=='native':
-  for key in ('enabled_bosses','include_viola_ai','include_neith_experimental','include_inhert_experimental','valley_viper_test'):
+  for key in ('enabled_bosses','include_viola_ai','include_inhert_experimental','valley_viper_test'):
    ignored.append(dict(setting=key,reason='Original-boss mode retains every native boss encounter.'))
-  applied.update(enabled_bosses=[],include_viola_ai=False,include_neith_experimental=False,include_inhert_experimental=False,valley_viper_test=False)
+  applied.update(enabled_bosses=[],include_viola_ai=False,include_inhert_experimental=False,valley_viper_test=False)
   if requested['randomise_boss_sequence']:
    blocked.append('Boss Sequence replacement requires the experimental boss shuffle profile.')
  elif 'Inhert' in requested['enabled_bosses'] and not requested['include_inhert_experimental']:
   applied['enabled_bosses'].remove('Inhert')
   ignored.append(dict(setting='Inhert',reason='Opponent imports require the experimental Inhert opt-in; its original encounter is shuffled.'))
- if requested['randomise_boss_sequence']:
-  if 'Inhert' not in requested['enabled_bosses'] or not requested['include_inhert_experimental']:
-   blocked.append('Boss Sequence currently needs Inhert selected and its experimental opponent opt-in to preserve both native phases.')
  from boss_qualification import VIOLA,VIOLA_REASON
  # The explicit Viola checkbox now enables its native rescue variant for testing.
  if not requested['enabled_subweapons']:
@@ -90,7 +89,6 @@ def effective(value):
   applied['ensure_mosquito_replacements']=False
   if requested['ensure_mosquito_replacements']:
    ignored.append(dict(setting='ensure_mosquito_replacements',reason='Requires a positive Mosquito weight and the finite-swarm opt-in. OFF/0% is respected.'))
- if requested['include_neith_experimental'] and requested['boss_mode']!='native':blocked.append('Neith original-AI port is unavailable.')
  if applied['include_inhert_experimental']:
   if 'Inhert' not in applied['enabled_bosses']:raise ValueError('Experimental Inhert requires Inhert enabled in the opponent pool')
   # Explicit diagnostic opt-in: source two-phase AI/callbacks are retained.

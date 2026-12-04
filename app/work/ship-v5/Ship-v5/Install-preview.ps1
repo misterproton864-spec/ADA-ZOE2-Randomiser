@@ -1,11 +1,27 @@
 param([switch]$Restore,[string]$GamePath='')
 $ErrorActionPreference='Stop'
-if(-not $GamePath){$inputs=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'original-inputs.json') -Raw | ConvertFrom-Json;$GamePath=$inputs.game_root}
+$inputs=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'original-inputs.json') -Raw | ConvertFrom-Json
+if($inputs.source_access -eq 'steam-read-only'){
+ throw 'This seed needs the in-place Steam installer. The legacy installer requires separate originals and backups.'
+}
+$recordedRoot=(Get-Item -LiteralPath $inputs.game_root).FullName.TrimEnd('\')
+if($GamePath -and (Get-Item -LiteralPath $GamePath).FullName.TrimEnd('\') -ne $recordedRoot){
+ throw 'Use the Steam installation selected when this seed was built.'
+}
+$GamePath=$recordedRoot
 if(Get-Process Zoe2Mars -ErrorAction SilentlyContinue){throw 'Close ZOE2 completely before installing or restoring.'}
 $package=$PSScriptRoot
 $plan=Get-Content -LiteralPath (Join-Path $package 'installation-plan.json') -Raw | ConvertFrom-Json
+if(-not $Restore){
+ $newFile=$plan.files | Where-Object {$null -eq $_.expected_before_sha256} | Select-Object -First 1
+ if($newFile){throw ('This seed must only update existing Steam files. Unexpected new path: '+$newFile.relative_path)}
+}
 $gameRoot=(Get-Item -LiteralPath $GamePath).FullName.TrimEnd('\')
 $journalPath=Join-Path $package 'installation-journal.json'
+if([IO.File]::Exists($journalPath)){
+ $receipt=Get-Content -LiteralPath $journalPath -Raw | ConvertFrom-Json
+ if($receipt.game_root -ne $gameRoot){throw 'This seed has a receipt for a different installation. Rebuild it for the selected Steam installation.'}
+}
 function Get-Sha([string]$Path){(Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()}
 function Save-Journal($Value){$Value | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $journalPath -Encoding UTF8}
 function Get-Target([string]$Relative){
