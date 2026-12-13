@@ -2,12 +2,13 @@ import portable_paths as _portable
 """Strengthen the generated main-menu launcher before package provenance is sealed."""
 from pathlib import Path
 from installer_support import allow_new_files
+from automatic_attachment import PROBE
 
 
 def prepare(package):
     path = Path(package) / 'runtime/Attach-Full-Preview.ps1'
     text = path.read_text(encoding='utf-8-sig')
-    text = text.replace('param([switch]$AtMainMenu,','param([switch]$AtMainMenu,[switch]$VerifyOnly,',1)
+    text = text.replace('param([switch]$AtMainMenu,','param([switch]$AtMainMenu,[switch]$VerifyOnly,[switch]$RequireTitle,[long]$ExpectedStartTicks,',1)
     anchor = "$manifest=Get-Content -LiteralPath (Join-Path $package 'manifest.json') -Raw | ConvertFrom-Json"
     receipt = """$journalPath=Join-Path $package 'installation-journal.json'
 if(-not (Test-Path -LiteralPath $journalPath)){throw 'This seed has no successful Apply receipt. Close the game and Apply an installable seed before attaching.'}
@@ -55,5 +56,13 @@ if($build.installable -ne $true){throw ('This seed is diagnostic only. Apply and
         raise ValueError('Cannot locate attachment process validation')
     text = text.replace(anchor, anchor + "\nif([IO.Path]::GetFullPath($games[0].Path) -ne [IO.Path]::GetFullPath((Join-Path $GamePath 'Zoe2Mars.exe'))){throw 'The running game is from a different installation. No helpers started.'}", 1)
     text = text.replace('$games=@(Get-Process Zoe2Mars',"if($VerifyOnly){Write-Host 'Installed files and helper hashes verified. No helpers started.';exit 0}\n$games=@(Get-Process Zoe2Mars",1)
+    # Share the probe with the watcher. Recheck after the potentially lengthy
+    # integrity checks, immediately before the first helper can write memory.
+    types = PROBE[PROBE.index('Add-Type'):PROBE.index('$games=')]
+    probe = PROBE[PROBE.index('$h='):].replace('exit 0','exit 3')
+    probe = '\n'.join(line for line in probe.splitlines() if 'ConvertTo-Json' not in line)
+    title_check = "\nif($RequireTitle){\n$g=$games[0]\nif($g.StartTime.ToUniversalTime().Ticks -ne $ExpectedStartTicks){exit 3}\n" + types + probe + '\n}\n'
+    boundary = "if([IO.Path]::GetFullPath($games[0].Path) -ne [IO.Path]::GetFullPath((Join-Path $GamePath 'Zoe2Mars.exe'))){throw 'The running game is from a different installation. No helpers started.'}"
+    text = text.replace(boundary, boundary + title_check, 1)
     text = allow_new_files(text)  # Same .NET hashing as the Windows installer.
     path.write_text(text, encoding='utf-8')

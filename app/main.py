@@ -5,6 +5,10 @@ for p in [APP,APP/'work/seed-v6/source',APP/'legacy',APP/'legacy/research',APP/'
 os.environ['PYTHONPATH']=os.pathsep.join(map(str,[APP,APP/'work/seed-v6/source',APP/'legacy',APP/'legacy/research',APP/'work/progression-v4/source']))
 import portable_paths as pp
 def main():
+    if '--watch-attachment' in sys.argv:
+        from automatic_attachment import watch
+        watch(pp.STATE)
+        return
     import tkinter as tk
     from tkinter import filedialog,messagebox,ttk
     import beta_support as beta

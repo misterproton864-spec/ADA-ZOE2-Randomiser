@@ -31,9 +31,8 @@ def apply(directory,options):
    rel=row['relative_path'].removeprefix('sound/Windows/')
    digest=row.get('clean_sha256')
    if digest:
-    candidates=[_portable.ORIGINALS/'sound/Windows'/rel]
-    source=next((p for p in candidates if p.is_file() and sha(p)==digest),None)
-    if source is None:raise ValueError('Pristine music input unavailable: '+rel)
+    source=_portable.game()/'sound/Windows'/rel
+    if not source.is_file() or sha(source)!=digest:raise ValueError('Pristine music input unavailable: '+rel)
     (out/row['package_path']).write_bytes(source.read_bytes());row['patched_sha256']=digest
     for bank in m['original_music_banks']:
      if bank['file']==rel:bank['sha256']=digest

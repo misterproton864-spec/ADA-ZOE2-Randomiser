@@ -4,7 +4,7 @@ import copy,hashlib,json,struct,shutil,math,xml.etree.ElementTree as ET
 from pathlib import Path
 from archive_tools import save,sha
 ROOT=Path(__file__).resolve().parents[1]
-SOUND=_portable.ORIGINALS/'sound/Windows'
+SOUND=_portable.game()/'sound/Windows'
 FAMILY=0xf0b0;BANK='us0000f0b0.bnk';MEDIA=1965101901
 TRIM_SECONDS=0.0;GAIN=4.5
 TRACK_VOLUME_DB=-15.3

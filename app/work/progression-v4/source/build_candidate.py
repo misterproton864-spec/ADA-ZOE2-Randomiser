@@ -161,9 +161,14 @@ def bank_helpers(old, new, m):
                                  modified_sector=(ng['location']+nf['offset'])//2048))
     save(runtime/'music-bank-address-audit.json', dict(modified_stage_sha256=m['patched_sha256'], rows=rows))
     builder = 'import sys\nsys.path.insert(0,'+repr(str(LEGACY))+')\n'
+    args=[sys.executable,str(runtime/'generate-bank-guards.py'),str(OUT/'STAGE.DAT')]
+    from stage_instructions import StageInstructions
+    if isinstance(new.path,StageInstructions):
+        builder+='sys.path.insert(0,'+repr(str(WORK/'seed-v6/source'))+')\n'
+        args.append(str(new.path.paths[0]))
     builder += (LEGACY/'build_load_fix_adapters.py').read_text()
     (runtime/'generate-bank-guards.py').write_text(builder)
-    subprocess.run([sys.executable,str(runtime/'generate-bank-guards.py'),str(OUT/'STAGE.DAT')],cwd=runtime,check=True)
+    subprocess.run(args,cwd=runtime,check=True)
     for name in ('MusicSectorAdapter','NephtisDialogueAdapter','NephtisDialogueCounterAdapter'):
         subprocess.run([CSC,'/nologo','/platform:x64','/optimize+', '/out:'+str(runtime/(name+'.exe')),str(runtime/(name+'.cs'))],check=True)
         subprocess.run([str(runtime/(name+'.exe')),'--self-test',str(runtime/'Load-Fix-Verification')],check=True)

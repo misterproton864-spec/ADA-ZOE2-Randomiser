@@ -7,7 +7,7 @@ from zoe2_archive import Archive,strcode32
 from campaign_boss_encounters import build_encounters,shuffle_with_arena_constraints
 from boss_spawn_contracts import decode_story_boss,NEPHTIS_STORY,INHERT_STORY
 from scx_mixed_boss_handoff import completion
-ORIGINAL=Path(str(_portable.ORIGINALS / 'ZOE2/STAGE.DAT'))
+ORIGINAL=_portable.game()/'ZOE2/STAGE.DAT'
 
 def payloads(archive,stage):
  files={}
@@ -47,10 +47,14 @@ def catalog(seed):
    asset_donor='ba02' if encounter['boss']=='Nephtis' else stage)
  return archive,encounters,profiles,sources,retained,shuffle_with_arena_constraints(encounters,seed),cache
 
-def assets(archive,profile):
+def assets(archive,profile,*,separate_jehuty=False):
  if profile['boss']=='Jehuty':
   info=profile['frame_resources'];donor=info['donor'];data=payloads(archive,donor)
-  keys=(info['texture'],info['model']);selected={name:data[name] for name in keys}
+  texture=info['texture']
+  if separate_jehuty:
+   from hidden_jehuty_variant import separate_cpu_visuals
+   selected,texture=separate_cpu_visuals(profile['variant_label'],info,data)
+  else:selected={name:data[name] for name in (texture,info['model'])}
   flow_data=payloads(archive,info['flow_donor'])
   selected.update({name:flow_data[name] for name in info['flows']})
   # The shared CPU factory requests Naked Jehuty's motion script even
@@ -64,7 +68,7 @@ def assets(archive,profile):
   library_key=f'{strcode32("jeh_naked.mtl"):08x}.mtl'
   selected.update({library_key:native[library_key],motion_key:motion})
   stem=info['texture'][:-4]
-  pairs={stem+ext:f'@{donor}_{stem}{ext}' for ext in ('.dat','.tbl')}
+  pairs={texture[:-4]+ext:f'@{donor}_{stem}{ext}' for ext in ('.dat','.tbl')}
   return selected,{'main':pairs,'small':pairs.copy()},dict(donor='ex03',model_donor=donor,
    files=[dict(name=name,sha256=hashlib.sha256(body).hexdigest()) for name,body in selected.items()],
    motion_dependencies=[dict(script=motion_key,library=library_key)],cvz_geometry_files=[],model_texture_dependencies_verified=True,

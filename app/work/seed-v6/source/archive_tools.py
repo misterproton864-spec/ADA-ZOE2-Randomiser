@@ -7,39 +7,54 @@ from zoe2_archive import Archive,xor_words,strcode32
 from campaign_enemy_preview import section
 from cache_file_rebuilder import replace_group_files
 W=Path(__file__).resolve().parents[2]
-VAN=_portable.ORIGINALS/'ZOE2/STAGE.DAT'
+VAN=_portable.game()/'ZOE2/STAGE.DAT'
 V4=W/'progression-v4/Progression-v4';V5=W/'ship-v5/Ship-v5'
+def seed_stage(package):
+ from stage_instructions import INDEX,StageInstructions
+ p=Path(package)
+ return StageInstructions(p,VAN) if (p/INDEX).is_file() else p/'STAGE.DAT'
 def sha(p):
  h=hashlib.sha256()
- with Path(p).open('rb') as f:
+ with (Path(p) if isinstance(p,str) else p).open('rb') as f:
   for b in iter(lambda:f.read(1048576),b''):h.update(b)
  return h.hexdigest()
 def save(p,o):Path(p).write_text(json.dumps(o,indent=2)+'\n',encoding='utf-8')
 def sec(a,s):
  end=min((v for v in a.stages.values() if v>a.stages[s]),default=a.size)
  with a.path.open('rb') as f:f.seek(a.stages[s]);return f.read(end-a.stages[s])
-def write_archive(a,blocks,out):
+def archive_layout(a,blocks):
  stages=sorted(a.stages,key=a.stages.get);offsets={}
  ends=[a.stages[s] for s in stages[1:]]+[a.size]
+ sections=[(s,a.stages[s],end-a.stages[s]) for s,end in zip(stages,ends)]
+ with a.path.open('rb') as source:
+  header=bytearray(source.read(a.stages[stages[0]]))
+ size=len(header)
+ for stage,_,length in sections:
+  offsets[stage]=size
+  size+=len(blocks[stage]) if stage in blocks else length
+ table_end=4+12+20*len(stages)
+ table=bytearray(xor_words(header[4:table_end],a.seed,a.seed^0xf0f0))
+ for i in range(len(stages)):
+  p=12+20*i;s=table[p:p+16].split(b'\0')[0].decode()
+  if offsets[s]%2048:raise ValueError('Unaligned stage section: '+s)
+  struct.pack_into('<I',table,p+16,offsets[s]//2048)
+ header[4:table_end]=xor_words(table,a.seed,a.seed^0xf0f0)
+ return header,sections
+def write_archive(a,blocks,out):
+ header,sections=archive_layout(a,blocks)
  with a.path.open('rb') as f,Path(out).open('xb') as o:
-  o.write(f.read(a.stages[stages[0]]))
-  for s,end in zip(stages,ends):
-   offsets[s]=o.tell()
+  o.write(header)
+  for s,start,length in sections:
    if s in blocks:
     o.write(blocks[s])
     continue
-   f.seek(a.stages[s])
-   remaining=end-a.stages[s]
+   f.seek(start)
+   remaining=length
    while remaining:
     chunk=f.read(min(remaining,4*1024*1024))
     if not chunk:raise ValueError('Truncated original section: '+s)
     o.write(chunk)
     remaining-=len(chunk)
-  f.seek(4);table=bytearray(xor_words(f.read(12+20*len(stages)),a.seed,a.seed^0xf0f0))
-  for i in range(len(stages)):
-   p=12+20*i;s=table[p:p+16].split(b'\0')[0].decode();assert offsets[s]%2048==0
-   struct.pack_into('<I',table,p+16,offsets[s]//2048)
-  o.seek(4);o.write(xor_words(table,a.seed,a.seed^0xf0f0))
 def motion_order(groups,changes,a):
  moves=[]
  for ix,g in enumerate(groups):
@@ -88,9 +103,11 @@ def rebuild_section(a,s,replacements=None,imports=None,order_motion=True,sound_i
  mt.order_model_textures=combined
  try:
   if imports:
-   ci=next(i for i,g in enumerate(gs) if g['folder']=='cache');changes.setdefault(ci,bytearray(a.decode(gs[ci])))
+   ci=next(i for i,g in enumerate(gs) if g['folder']=='cache')
+   if ci not in changes:changes[ci]=bytearray(a.decode(gs[ci]))
   if order_motion:
    for i,g in enumerate(gs):
-    if g['folder'] in ('cache','nocache'):changes.setdefault(i,bytearray(a.decode(g)))
+    if g['folder'] in ('cache','nocache') and i not in changes:
+     changes[i]=bytearray(a.decode(g))
   return ce.section(a,s,gs,changes,imports or [],sound_imports)
  finally:mt.order_model_textures=original

@@ -3,6 +3,7 @@ import portable_paths as _portable
 import hashlib
 import json
 import struct
+from weakref import WeakKeyDictionary
 from archive_tools import L
 from mixed_boss_catalog import catalog,payloads,assets
 from boss_variant_pool import variant_profiles,choose_profile,unique_assignments
@@ -30,9 +31,62 @@ PHOBOS_SOURCE_XZ=(3321989120,3316764672)
 def stages(settings):return STAGES
 def boss_helpers(settings,rows=()):return set(BOSS_HELPERS)
 
+_support_by_archive=WeakKeyDictionary()
+
+def support_assets(stock,stage,names):
+    cache=_support_by_archive.setdefault(stock,{})
+    key=(stage,names)
+    if key not in cache:
+        found={}
+        for group in stock.groups(stage):
+            if group['folder'] not in ('cache','nocache'):continue
+            rows=[row for row in group['files'] if row['name'] in names]
+            if not rows:continue
+            data=stock.decode(group)
+            for row in rows:
+                name=row['name']
+                if name in found:raise ValueError('Duplicate boss support resource: '+stage+'/'+name)
+                start=row['offset']
+                found[name]=data[start:start+row['size']]
+                if len(found[name])!=row['size']:raise ValueError('Truncated boss support resource: '+stage+'/'+name)
+        if set(found)!=set(names):raise ValueError('Missing boss support resources: '+stage+' '+str(sorted(set(names)-set(found))))
+        cache[key]={name:found[name] for name in names}
+    return cache[key].copy()
+
 def nephtis_support_assets(stock):
-    native=payloads(stock,'fc01')
-    return {name:native[name] for name in ('389b56cb.tex','91da1b63.mdz')}
+    return support_assets(stock,'fc01',('389b56cb.tex','91da1b63.mdz'))
+
+AUMAAN_PANEL_PAIRS=(('564c596b.tex','459a53c4.mdz'),('1ab50331.tex','51a990cd.mdz'))
+
+def aumaan_panel_assets(stock,version=2):
+    # The controller uses am02_grab_board1_stl.mdz. The following sibling
+    # factory asks for am02_grab_board1.mdz even when controller creation skips.
+    if version not in (1,2):raise ValueError('Unsupported Aumaan panel resource version')
+    pairs=AUMAAN_PANEL_PAIRS[:version]
+    native=support_assets(stock,'am02',tuple(name for pair in pairs for name in pair))
+    for texture,model in pairs:
+        texture_id=struct.unpack_from('<I',native[model],32)[0]
+        if f'{texture_id:08x}.tex'!=texture or struct.unpack_from('<I',native[texture],16)[0]!=texture_id:
+            raise ValueError('Original Aumaan panel texture reference differs: '+model)
+    return native
+
+def add_aumaan_panel_assets(stock,stage,files,required,textures,assetreport,report,version=2):
+    if not any(site['replacement_variant'] in ('Aumaan Anubis',HIDDEN_AUMAAN) for site in report['sites']):
+        return
+    for key,body in aumaan_panel_assets(stock,version).items():
+        if any(key in table and table[key]!=body for table in (files,required)):
+            raise ValueError('Aumaan panel resource collision: '+stage+'/'+key)
+        required[key]=body
+        if not any(row['name']==key for row in assetreport['files']):
+            assetreport['files'].append(dict(name=key,size=len(body),sha256=hashlib.sha256(body).hexdigest(),
+                                              donor='am02',role='Aumaan linked panel'))
+    for texture,_ in AUMAAN_PANEL_PAIRS[:version]:
+        for pairs in textures.values():
+            for ext in ('.dat','.tbl'):
+                suffix=texture[:-4]+ext
+                pairs[suffix]='@am02_'+suffix
+    report['aumaan_panel_resources']=True
+    if version>=2:report['aumaan_panel_resource_version']=version
 
 
 def compatible(stage,enabled,include_inhert=False,valley_test=False):
@@ -40,6 +94,10 @@ def compatible(stage,enabled,include_inhert=False,valley_test=False):
     allowed=selected&{'Ardjet','Nephtis','Anubis','Vic Viper','Jehuty'}
     if include_inhert:allowed |= selected&{'Inhert'}
     return allowed
+
+def phobos_identities(enabled,include_inhert=False):
+    forms=[name for name in enabled if name!='Viola AI (full rescue fight)']
+    return compatible('am01g',forms,include_inhert)
 
 def campaign_catalog(seed):
     """Extend the pinned source catalog with the formerly protected rescue fight."""
@@ -75,6 +133,9 @@ def schedule(seed,enabled,include_inhert=False,valley_test=False,repeat_rule='co
     used=set();cycle=0;rows=[]
     for stage in stages(dict(valley_viper_test=valley_test)):
         allowed=compatible(stage,enabled,include_inhert,valley_test)
+        if stage=='am01g':
+            allowed=phobos_identities(enabled,include_inhert)
+            if len(allowed)<2:raise ValueError('Phobos clones need two distinct enabled boss identities compatible with ordinary defeat')
         if not allowed:raise ValueError('No enabled compatible bosses for '+stage)
         remaining=allowed-used;reset=not remaining
         if reset:used-=allowed;remaining=allowed;cycle+=1
@@ -99,7 +160,10 @@ def build(seed,stock,updates,enabled,include_viola=False,include_inhert=False,va
         names={s['file'] for s in source}
         if len(names)!=1:raise ValueError('Ambiguous native boss source script')
         name=names.pop();data=files[name]
-        profile=choose_profile(seed,allocation,profiles,variants,used)
+        stage_variants=variants
+        if stage=='am01g':
+            stage_variants=dict(variants,Ardjet=[v for v in variants['Ardjet'] if not v.get('full_viola_ai')])
+        profile=choose_profile(seed,allocation,profiles,stage_variants,used)
         if stage in ('cs01','ba02') and profile['boss']=='Inhert':
             if len(source)!=1:
                 raise ValueError('Bounded Inhert arena requires one source spawn: '+stage)
@@ -114,9 +178,7 @@ def build(seed,stock,updates,enabled,include_viola=False,include_inhert=False,va
         if stage=='am01g':
             if len(source)!=2 or len({r['file'] for r in source})!=1:
                 raise ValueError('Phobos clone source changed; independent assignments need review')
-            if profile.get('full_viola_ai'):
-                profile=next(p for p in variants['Ardjet'] if p['variant_label']=='Ardjet')
-            remaining=compatible(stage,enabled,include_inhert,valley_test)-{allocation['identity']}
+            remaining=phobos_identities(enabled,include_inhert)-{allocation['identity']}
             if not remaining:raise ValueError('Phobos clones need two distinct enabled boss identities')
             clone_choice=dict(stage=stage+'/clone2')
             if 'clone2_unique_variant' in allocation:
@@ -124,9 +186,7 @@ def build(seed,stock,updates,enabled,include_viola=False,include_inhert=False,va
                 clone_choice['unique_variant']=form
             else:
                 second=min(remaining,key=lambda identity:hashlib.sha256((seed+'\0phobos-second\0'+identity).encode()).digest())
-            other=choose_profile(seed,dict(clone_choice,identity=second),profiles,variants,used)
-            if other.get('full_viola_ai'):
-                other=next(p for p in variants['Ardjet'] if p['variant_label']=='Ardjet')
+            other=choose_profile(seed,dict(clone_choice,identity=second),profiles,stage_variants,used)
             for source_site in source:
                 coords=source_site['contract']['arguments'][2:6]
                 if (coords[0]['kind'],coords[0]['value'],coords[2]['kind'],coords[2]['value'])!=(0xc1,PHOBOS_SOURCE_XZ[0],0xc1,PHOBOS_SOURCE_XZ[1]):
@@ -138,12 +198,13 @@ def build(seed,stock,updates,enabled,include_viola=False,include_inhert=False,va
                               identities=[allocation['identity'],second],
                               variants=[p.get('variant_label',p['boss']) for p in (profile,other)],
                               source_sites=2,duplicate_bosses=False,gameplay_verified=False)
+            if repeat_rule=='compatible_exhaustion':clone_safety['eligible_forms_before_draw']=True
         patched,report=append_mixed_handoff(data,sites,profile,hashlib.sha256(data).hexdigest(),
                                           suppress_nephtis_pole_visuals=True,guard_source_fades=True,
                                           site_profiles=site_profiles)
-        required,textures,assetreport=assets(stock,profile)
+        required,textures,assetreport=assets(stock,profile,separate_jehuty=True)
         if site_profiles:
-            second_assets,second_textures,second_report=assets(stock,other)
+            second_assets,second_textures,second_report=assets(stock,other,separate_jehuty=True)
             for key,body in second_assets.items():
                 if key in required and required[key]!=body:raise ValueError('Phobos boss resource collision: '+key)
                 required[key]=body
@@ -161,6 +222,7 @@ def build(seed,stock,updates,enabled,include_viola=False,include_inhert=False,va
                         raise ValueError('Phobos boss texture alias collision: '+suffix)
                     textures[label][suffix]=donor
         assetreport['motion_dependencies']=sorted(assetreport.get('motion_dependencies',[]),key=lambda r:(r['script'],r['library']))
+        add_aumaan_panel_assets(stock,stage,files,required,textures,assetreport,report)
         support=[]
         if any(site['replacement_identity']=='Nephtis' for site in report['sites']):
             from nephtis_encounter_support import pole_wrapper,actor_ids

@@ -26,9 +26,11 @@ def verify(package):
     applied=effective(requested)['applied']
     seed=m['seed']
     side_format=m['side_modes']['format']
-    need(side_format in (1,2),'Unsupported side-mode allocation format')
-    native_form_only=side_format==2
-    original=resolve_stage(VAN);stock=Archive(original['path']);actual=Archive(p/'STAGE.DAT')
+    need(side_format in (1,2,3,4),'Unsupported side-mode allocation format')
+    panel_version=max(0,side_format-2)
+    native_form_only=side_format>=2
+    from archive_tools import seed_stage
+    original=resolve_stage(VAN);stock=Archive(original['path']);actual=Archive(p/'STAGE.DAT',source=seed_stage(p))
     need(sha(actual.path)==m['patched_sha256'],'Side-mode archive digest differs')
     expected_updates={};expected_aliases={'main':{},'small':{}};expected_sound={}
     expected_report=dict(format=side_format,seed=seed,boss_sequence=None,survival=None,extra_missions=None,
@@ -44,7 +46,7 @@ def verify(package):
         expected_updates.update(changes);add_aliases(aliases)
     if applied['randomise_boss_sequence']:
         changes,expected_report['boss_sequence'],aliases,expected_sound=build_sequence(
-            seed,stock,applied,native_form_only=native_form_only)
+            seed,stock,applied,native_form_only=native_form_only,panel_resources=panel_version)
         need(not set(changes)&set(expected_updates),'Side-mode stage overlap')
         expected_updates.update(changes);add_aliases(aliases)
     if applied['randomise_extra_missions']:
@@ -56,7 +58,7 @@ def verify(package):
             from boss_sequence_rules import NATIVE as SEQUENCE_NATIVE
             battle_changes,battle_report,battle_aliases,battle_sounds=build_sequence(
                 seed,stock,applied,(EXTRA_BOSS_STAGE,),dict(SEQUENCE_NATIVE,vs_ca02='Ardjet'),False,
-                native_form_only=native_form_only)
+                native_form_only=native_form_only,panel_resources=panel_version)
             need(not set(battle_changes)&set(expected_updates),'Extra Mission boss stage overlap')
             expected_updates.update(battle_changes);add_aliases(battle_aliases)
             expected_report['extra_missions']['boss_battle']=battle_report['encounters'][0]
@@ -68,11 +70,21 @@ def verify(package):
             need(before==after,'Protected Boss Sequence fight changed: '+stage)
             need(sound_packs(stock,stage)==sound_packs(actual,stage),
                  'Protected Boss Sequence sound changed: '+stage)
+    encounters=(expected_report['boss_sequence'] or {}).get('encounters',[])
+    battle=(expected_report['extra_missions'] or {}).get('boss_battle')
+    panel_stages={row['stage'] for row in encounters+([battle] if battle else [])
+                  if row.get('aumaan_panel_resources')}
     files_checked=0;groups_checked=0;imports_checked=0;changed_sections=0
     for stage,changes in expected_updates.items():
         old_groups=stock.groups(stage);new_groups=actual.groups(stage)
         need(len(old_groups)==len(new_groups),'Side-mode group count differs: '+stage)
         before=payloads(stock,stage);after=payloads(actual,stage)
+        if stage in panel_stages:
+            order={f['name']:(gi,fi) for gi,g in enumerate(new_groups) for fi,f in enumerate(g['files'])}
+            from boss_test_profile import AUMAAN_PANEL_PAIRS
+            for texture,model in AUMAAN_PANEL_PAIRS[:panel_version]:
+                need(model in order and texture in order and order[texture]<order[model],
+                     'Aumaan panel texture must load before its model: '+stage+'/'+model)
         need(set(after)==set(before)|{name for name in changes if name not in before},
              'Side-mode resource inventory differs: '+stage)
         need(changes,'Side-mode stage did not visibly change: '+stage)

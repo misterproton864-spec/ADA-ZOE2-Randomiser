@@ -7,7 +7,13 @@ def pinned_input(candidates,expected):
   if p.is_file():
    if sha(p)!=expected:raise ValueError('Preserved original hash differs: '+str(p))
    return dict(path=str(p.resolve()),sha256=expected)
- raise FileNotFoundError('Run initial beta setup to preserve original game inputs.')
-def resolve_stage(vanilla_stage=None):return pinned_input([_portable.ORIGINALS/'ZOE2/STAGE.DAT'],STAGE_SHA)
-def resolve(game,vanilla_stage=None):
- return dict(format=1,game_root=str(Path(game).resolve()),stage=resolve_stage(),atlases={n:pinned_input([_portable.ORIGINALS/'atlas'/n],h) for n,h in ATLAS_HASHES.items()},source_access='read-only',original_hashes_verified=True)
+ raise FileNotFoundError('Missing original game input. Verify the game files in Steam.')
+def resolve_stage(vanilla_stage=None):return pinned_input([_portable.game()/'ZOE2/STAGE.DAT'],STAGE_SHA)
+def resolve(game,vanilla_stage=None,*,verified_inputs=None):
+ game=Path(game).resolve()
+ def resource(relative,expected):
+  path=game/relative
+  if verified_inputs is not None and verified_inputs.get(relative)==expected:
+   return dict(path=str(path.resolve(strict=True)),sha256=expected)
+  return pinned_input([path],expected)
+ return dict(format=1,game_root=str(game),stage=resource('ZOE2/STAGE.DAT',STAGE_SHA),atlases={n:resource('atlas/'+n,h) for n,h in ATLAS_HASHES.items()},source_access='steam-read-only',original_hashes_verified=True)

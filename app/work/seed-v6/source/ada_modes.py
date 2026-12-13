@@ -13,11 +13,8 @@ def identified_ada(cue):
          or re.fullmatch(r'vc[0-9a-f]+(?:_eng|_jpn)?_360(?:_pp)?_ada\.wav',cue) is not None)
 def digest(b):return hashlib.sha256(b).hexdigest()
 def source_path(rel):
- # Fresh tester profiles have the verified shared originals, but no legacy
- # audio-clean-originals tree. Reuse those originals instead of copying them.
- for root in (pp.ORIGINALS/'sound/Windows',pp.HOME/'audio-clean-originals'):
-  path=root/rel
-  if path.is_file():return path
+ path=pp.game()/'sound/Windows'/rel
+ if path.is_file():return path
  raise FileNotFoundError('Verified original ADA stream is unavailable: '+rel)
 def protected_cues(media,audibility):
  catalog_path=ROOT/'ada-context-protection.json'

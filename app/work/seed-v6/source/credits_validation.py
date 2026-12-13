@@ -10,6 +10,13 @@ OPENING_SHA='a638706aedd69b00ca36d33a8f9bd0fe4c55c0a441ea79947a0d509314e28fd9'
 def verify(package,manifest):
  if not manifest['settings']['randomise_music']:return dict(passed=True,enabled=False)
  p=Path(package);m=manifest['beyond_the_bounds']
+ plan=json.loads((p/'installation-plan.json').read_text())
+ protected={'sound/windows/490090204.wem','sound/windows/english(us)/749576447.wem','sound/windows/global_sfx.bnk'}
+ if any(r['relative_path'].replace('\\','/').lower() in protected for r in plan['files']):raise ValueError('An original credits/cinematic asset is in the write plan')
+ game=Path(str(_portable.game() / 'sound/Windows'))
+ if sha(game/'490090204.wem')!=CREDITS_SHA or sha(game/'English(US)/749576447.wem')!=OPENING_SHA:raise ValueError('Original opening or credits stream changed')
+ if not m.get('in_music_pool'):
+  return dict(passed=True,enabled=False,original_streams_preserved=True,gameplay_verified=False)
  if m.get('version')!='ending credits' or m.get('native_source_media')!=490090204 or m.get('trim_start_seconds')!=0:raise ValueError('Opening/trimmed recording remains in the Beyond the Bounds donor')
  if sha(p/'audio/files/1965101901.wem')!=CREDITS_SHA:raise ValueError('Credits donor media differs from native credits source')
  root=Path(__file__).resolve().parents[1];out=p/'verification';out.mkdir(exist_ok=True)
@@ -36,9 +43,4 @@ def verify(package,manifest):
  segments=[o for o in xml.iter('object') if o.get('name')=='CAkMusicSegment']
  for o in segments:
   if any(float(f.get('value'))!=337188 for f in o.iter('field') if f.get('name')=='fDuration'):raise ValueError('Credits segment duration differs')
- plan=json.loads((p/'installation-plan.json').read_text())
- protected={'sound/windows/490090204.wem','sound/windows/english(us)/749576447.wem','sound/windows/global_sfx.bnk'}
- if any(r['relative_path'].replace('\\','/').lower() in protected for r in plan['files']):raise ValueError('An original credits/cinematic asset is in the write plan')
- game=Path(str(_portable.game() / 'sound/Windows'))
- if sha(game/'490090204.wem')!=CREDITS_SHA or sha(game/'English(US)/749576447.wem')!=OPENING_SHA:raise ValueError('Original opening or credits stream changed')
  return dict(passed=True,version='ending credits',native_media_sha256=CREDITS_SHA,tracks_checked=2,original_streams_preserved=True,gameplay_verified=False)

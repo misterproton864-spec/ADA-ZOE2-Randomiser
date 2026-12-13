@@ -91,7 +91,8 @@ def append_mixed_handoff(data,sites,profile,digest,suppress_nephtis_pole_visuals
    return original,dict(destination_encounter='ef02g',destination_boss='Ardjet',
     native_viola_preserved=True,source_sha256=digest,output_sha256=digest,
     original_prefix_preserved=True,source_visual_overrides=[],source_registration_overrides=[],
-    sites=[dict(source_call=site['offset'],source_command=f'{ARDJET_STORY:08x}',
+    sites=[dict(replacement_variant=profile['variant_label'],replacement_identity=profile['boss_identity'],
+     source_call=site['offset'],source_command=f'{ARDJET_STORY:08x}',
      source_actor_id=source['actor_id'],source_completion_callback=callback,
      source_completion_bridge=callback,phases=[],viola_callbacks=None)],
     foreign_ai_verified=False,source_completion_gameplay_verified=False,
@@ -149,6 +150,16 @@ def append_mixed_handoff(data,sites,profile,digest,suppress_nephtis_pole_visuals
    if op==0x88 and struct.unpack_from('<I',raw,1)[0]==0x8b45e88f:
     result[p+1:p+5]=struct.pack('<I',0xfffff75a)
     visual_overrides.append(dict(offset=p,original_command='8b45e88f',replacement_command='fffff75a',reason='Source animated pole reads Nephtis-only global actor pointer'))
+ # fr02's first fight is later in the file than the second. Either story
+ # checkpoint may enter a fresh script. Share one native observer per load.
+ viola_setup=None
+ if {s['command'] for s in sites}==set(INHERT_STORY) and all(p.get('full_viola_ai') for p in profiles.values()):
+  cell=len(result)
+  result.extend(b'\xc0'+struct.pack('<I',0))  # Writable SCX integer, addressed by B1.
+  viola_setup=len(result)
+  local=b'\xb1'+struct.pack('<I',cell)
+  install=native(0x23aa5aa0,[])+literal(0xc0,1)+b'\x82'+local
+  result.extend(b'\x80'+local+literal(0xc0,0)+b'\xa2\x86'+struct.pack('<i',5+len(install))+install+b'\x89')
  for site in sorted(sites,key=lambda s:s['offset']):
   offset,command=site['offset'],site['command']
   local_profile=profiles[offset]
@@ -208,7 +219,10 @@ def append_mixed_handoff(data,sites,profile,digest,suppress_nephtis_pole_visuals
     (digest+'\0'+local_profile['encounter']+'\0'+str(offset)+'\0'+str(index)).encode()).digest()[:4],'little')
    if index and struct.pack('<I',identity) in original:raise ValueError('Additional phase actor identity collision')
    code=emit_spawn(template['command'],template,identity,coord_bytes,next_callback,noop,inhert_bounds,viola_callbacks)
-   if viola_callbacks and site==sorted(sites,key=lambda s:s['offset'])[0] and index==0:
+   if viola_callbacks and viola_setup is not None and index==0:
+    code=procedure(viola_setup)+code
+    viola_report['shared_player_setup']=viola_setup
+   elif viola_callbacks and site==sorted(sites,key=lambda s:s['offset'])[0] and index==0:
     # Native ef02g SCX5253: installs Jehuty's Ardjet grab handler and its
     # observer, then resets the grab counter. The factory alone does not.
     code=native(0x23aa5aa0,[])+code

@@ -100,14 +100,29 @@ def pac_data(path):
 
 def virtual_sha(package,item):
  p=Path(package);original=Path(item['original_path']);header=p/item['header']
- if sha(original)!=item['original_sha256'] or sha(header)!=item['header_sha256']:raise ValueError('Compact inputs changed')
- h=hashlib.sha256(header.read_bytes())
- with original.open('rb') as f:
-  f.seek(item['original_data_offset'])
-  for b in iter(lambda:f.read(1048576),b''):h.update(b)
- result=h.hexdigest()
+ body_header=header.read_bytes()
+ if hashlib.sha256(body_header).hexdigest()!=item['header_sha256']:raise ValueError('Compact header changed')
+ result=hash_reconstructed_atlas(original,item['original_data_offset'],body_header,item['original_sha256'])
  if result!=item['patched_sha256']:raise ValueError('Compact reconstruction differs')
  return result
+
+def hash_reconstructed_atlas(original,offset,patched_header,expected_original):
+ original_hash=hashlib.sha256()
+ patched_hash=hashlib.sha256(patched_header)
+ with original.open('rb') as stream:
+  if offset < 0:raise ValueError('Invalid atlas body offset')
+  remaining=offset
+  while remaining:
+   block=stream.read(min(remaining,1048576))
+   if not block:raise ValueError('Truncated original atlas header')
+   original_hash.update(block)
+   remaining-=len(block)
+  for block in iter(lambda:stream.read(1048576),b''):
+   original_hash.update(block)
+   patched_hash.update(block)
+ if original_hash.hexdigest()!=expected_original:raise ValueError('Compact original changed')
+ return patched_hash.hexdigest()
+
 
 def prepare_atlases(package,originals,aliases):
  """Create only a PAC index/header and a recipe, never a full texture copy."""
@@ -138,25 +153,26 @@ def prepare_atlases(package,originals,aliases):
   for key,size,off in output:header.extend(struct.pack(endian+number*2,size,off))
   assert len(header)==new_data
   hp=p/'compact'/(name+'.header');hp.write_bytes(header)
-  h=hashlib.sha256(header)
-  with path.open('rb') as f:
-   f.seek(data)
-   for b in iter(lambda:f.read(1048576),b''):h.update(b)
-  records.append(dict(file=name,header=hp.relative_to(p).as_posix(),header_sha256=sha(hp),original_path=original['path'],original_sha256=original['sha256'],original_data_offset=data,patched_sha256=h.hexdigest(),expanded_bytes=new_data+path.stat().st_size-data))
+  patched_hash=hash_reconstructed_atlas(path,data,header,original['sha256'])
+  records.append(dict(file=name,header=hp.relative_to(p).as_posix(),header_sha256=hashlib.sha256(header).hexdigest(),original_path=original['path'],original_sha256=original['sha256'],original_data_offset=data,patched_sha256=patched_hash,expanded_bytes=new_data+path.stat().st_size-data))
  (p/'compact-payloads.json').write_text(json.dumps(dict(format=1,files=records),indent=2)+'\n')
  return records
 
-def compact(package):
+def compact(package, *, verified_atlases=None):
  p=Path(package).resolve();inputs=json.loads((p/'original-inputs.json').read_text())
  plan=json.loads((p/'installation-plan.json').read_text());records=[]
  (p/'compact').mkdir(exist_ok=True)
  prebuilt=json.loads((p/'compact-payloads.json').read_text())['files'] if (p/'compact-payloads.json').is_file() else []
+ if verified_atlases is not None and prebuilt != verified_atlases:
+  raise ValueError('Prepared atlas instructions changed')
  for row in plan['files']:
   name=row['package_path']
   if name not in ('atlas_pc_Zlib.pac','atlas_pc_jp_Zlib_ps2.pac'):continue
   prior=next((r for r in prebuilt if r['file']==name),None)
   if prior:
-   if virtual_sha(p,prior)!=row['patched_sha256']:raise ValueError('Prebuilt atlas instructions differ')
+   digest=virtual_sha(p,prior) if verified_atlases is None else prior['patched_sha256']
+   if digest!=row['patched_sha256'] or sha(p/prior['header'])!=prior['header_sha256']:
+    raise ValueError('Prebuilt atlas instructions differ')
    records.append(prior);continue
   full=p/name;original=inputs['atlases'][name];off=pac_data(original['path']);new_off=pac_data(full)
   if full.stat().st_size-new_off!=Path(original['path']).stat().st_size-off:raise ValueError('Atlas body size changed')

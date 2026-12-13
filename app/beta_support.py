@@ -1,5 +1,5 @@
-"""Pristine input capture and an allowlisted diagnostic export; no game writes."""
-import ctypes,hashlib,json,os,re,shutil,subprocess,zipfile
+"""Verify Steam inputs and export allowlisted diagnostics without game writes."""
+import ctypes,hashlib,json,os,re,subprocess,zipfile
 from ctypes import wintypes
 from datetime import datetime,timezone
 from pathlib import Path
@@ -38,6 +38,13 @@ def running():
     finally:k.CloseHandle(handle)
 def choose_game(path):
     game=Path(path).resolve()
+    steamapps=game.parent.parent
+    manifest=steamapps/'appmanifest_650510.acf'
+    if game.parent.name.lower()!='common' or steamapps.name.lower()!='steamapps' or not manifest.is_file():
+        raise ValueError('Select ZOE2 MARS in its Steam library using Steam > Manage > Browse local files.')
+    installed=re.search(r'^\s*"installdir"\s+"([^"]+)"',manifest.read_text(encoding='utf-8-sig'),re.M)
+    if installed is None or (game.parent/installed.group(1)).resolve()!=game:
+        raise ValueError('This folder does not match the ZOE2 MARS installation registered by Steam.')
     for rel in ['Zoe2Mars.exe','ZOE2/STAGE.DAT','sound/Windows/SoundbanksInfo.xml',*('atlas/'+n for n in ATLASES)]:
         if not (game/rel).is_file():raise ValueError('Select the game folder containing Zoe2Mars.exe. Missing '+rel)
     if sha(game/'Zoe2Mars.exe')!=EXE:raise ValueError('This game executable is unsupported. This beta requires the recorded Steam Windows ZOE2 MARS version.')
@@ -50,33 +57,23 @@ def choose_game(path):
     return game
 def prepare(log=print):
     if running():raise ValueError('Close ZOE2 completely before building a seed.')
-    from vanilla_restore import load_catalog,CATALOG_SHA256
-    catalog=load_catalog();game=pp.game();choose_game(game)
+    from vanilla_restore import load_catalog
+    catalog=load_catalog();game=choose_game(pp.game())
     required=dict(catalog['files']);required['Zoe2Mars.exe']=catalog['executable_sha256']
-    index_path=pp.ORIGINALS/'input-index.json'
-    index=json.loads(index_path.read_text()) if index_path.exists() else {}
     for number,(rel,expected) in enumerate(required.items(),1):
-        source=game/rel;dest=pp.ORIGINALS/rel
-        if dest.is_file():
-            if sha(dest)!=expected:raise ValueError('A preserved original is not clean: '+rel+'. Use Restore game to vanilla to recover the game and original-file cache from verified backups.')
-        else:
-            if not source.is_file() or sha(source)!=expected:raise ValueError('A verified original is needed: '+rel+'. Use Restore game to vanilla, or choose a folder containing preserved original files. Reinstalling may not remove loose randomiser files.')
-            dest.parent.mkdir(parents=True,exist_ok=True);temp=dest.with_suffix(dest.suffix+'.partial')
-            shutil.copyfile(source,temp)
-            if sha(temp)!=expected:raise ValueError('Original snapshot copy failed: '+rel)
-            os.replace(temp,dest)
-        index[rel]=expected
+        source=(game/rel).resolve()
+        if not source.is_relative_to(game) or not source.is_file() or sha(source)!=expected:
+            raise ValueError('Steam input differs: '+rel+'. Verify the game files in Steam before building a seed.')
         if number%25==0:log('Verified original inputs: '+str(number)+' / '+str(len(required)))
-    save(index_path,{rel:index[rel] for rel in required})
-    save(pp.ORIGINALS/'setup-complete.json',dict(passed=True,inputs=len(required),catalog_sha256=CATALOG_SHA256))
-    log('Original game inputs verified. Building locally; game files remain unchanged until Apply.')
-    return dict(passed=True,inputs=len(required),original_stage_sha256=STAGE)
+    log('Steam inputs verified. Reading from the existing installation.')
+    return dict(passed=True,inputs=len(required),original_stage_sha256=STAGE,verified_inputs=required)
 
 def pristine_audio(rel):
-    target=(pp.ORIGINALS/'sound/Windows'/rel).resolve()
-    if not target.is_relative_to(pp.ORIGINALS.resolve()):raise ValueError('Invalid audio path')
-    index=json.loads((pp.ORIGINALS/'input-index.json').read_text())
-    if sha(target)!=index['sound/Windows/'+rel]:raise ValueError('Original audio input hash differs: '+rel)
+    from vanilla_restore import load_catalog
+    root=(pp.game()/'sound/Windows').resolve()
+    target=(root/rel).resolve()
+    if not target.is_relative_to(root):raise ValueError('Invalid audio path')
+    if sha(target)!=load_catalog()['files']['sound/Windows/'+rel]:raise ValueError('Original audio input hash differs: '+rel)
     return target.read_bytes()
 def export_report(destination,current=None):
     allowed=['viper-combat-contract.json','proximity-fix-contract.json','build-result.json','randomisation-settings.json','effective-settings.json','release-policy.json','boss-mapping.json','side-modes.json','enemy-mapping.json','subweapon-mapping.json','ada-gameplay-mapping.json','build-provenance.json','installation-plan.json','installation-journal.json','last-attachment.json','original-inputs.json','boss-spawn-check.json','finite-mosquito-tests.json','verification-boss-test.json','verification-side-modes.json','health-boss-targets.tsv','inhert-phase-contract.json','compact-storage.json','compact-payloads.json']
@@ -86,21 +83,52 @@ def export_report(destination,current=None):
         files.extend((f,'recent-logs/'+f.name) for f in recent)
         profiles=sorted(pp.BUILD_ROOT.glob('*-settings.json'),key=lambda f:f.stat().st_mtime,reverse=True)[:3]
         files.extend((f,'requested-settings/'+f.name) for f in profiles)
-    if current:
-        p=Path(current).resolve()
-        if not p.is_relative_to(pp.BUILD_ROOT.resolve()):raise ValueError('Selected build is outside this beta data folder')
-        files.extend((p/n,'build/'+n) for n in allowed if (p/n).is_file())
+    root=pp.BUILD_ROOT.resolve()
+    applied=None
+    state=pp.STATE/'last-applied.json'
+    if state.is_file():
+        try:
+            recorded=json.loads(state.read_text(encoding='utf-8-sig')).get('package')
+            candidate=Path(recorded).resolve() if recorded else None
+            if candidate and candidate.is_relative_to(root) and (candidate/'build-result.json').is_file():
+                applied=candidate
+        except (ValueError,TypeError,OSError,AttributeError):
+            pass
+    primary=Path(current).resolve() if current else applied
+    packages=[(primary,'')] if primary else []
+    if applied and applied!=primary:packages.append((applied,'last-applied/'))
+    contexts={}
+    for p,prefix in packages:
+        if not p.is_relative_to(root):raise ValueError('Selected build is outside this beta data folder')
+        files.extend((p/n,prefix+'build/'+n) for n in allowed if (p/n).is_file())
+        result=p/'build-result.json'
+        info={}
+        if result.is_file() and not result.is_symlink():
+            try:
+                build=json.loads(result.read_text(encoding='utf-8-sig'))
+                info={k:build.get(k) for k in ('seed','archive_sha256')}
+            except (ValueError,OSError,AttributeError):
+                pass
+        if p==applied:contexts['last_applied']=info
+        if current and p==primary:contexts['selected']=info
+        timings=p.parent/'reports/build-timings.json'
+        if timings.is_file() and timings.resolve().is_relative_to(root):
+            files.append((timings,prefix+'build/build-timings.json'))
         for directory in [p/'verification',p/'reports']:
-            if directory.is_dir():files.extend((f,'build/'+f.relative_to(p).as_posix()) for f in directory.glob('*.json') if not f.is_symlink())
-        files.extend((f,'logs/'+f.name) for f in p.glob('*.log'))
-        files.extend((f,'logs/'+f.name) for f in pp.BUILD_ROOT.glob(p.parent.name+'*.log'))
-    if current:
+            if directory.is_dir() and directory.resolve().is_relative_to(p):
+                files.extend((f,prefix+'build/'+f.relative_to(p).as_posix()) for f in directory.glob('*.json') if not f.is_symlink())
+        files.extend((f,prefix+'logs/'+f.name) for f in p.glob('*.log'))
+        files.extend((f,prefix+'logs/'+f.name) for f in pp.BUILD_ROOT.glob(p.parent.name+'*.log'))
         for captures in [p/'captures',p/'runtime/captures']:
             if not captures.is_dir() or not captures.resolve().is_relative_to(p):continue
             for folder in sorted((f for f in captures.iterdir() if f.is_dir() and not f.is_symlink() and f.resolve().is_relative_to(p)),key=lambda f:f.stat().st_mtime,reverse=True)[:2]:
-                selected=[f for f in folder.glob('recent-*.json') if not f.is_symlink() and f.resolve().is_relative_to(p)]
+                selected=[f for f in folder.iterdir() if re.fullmatch(r'(?:recent-)?[0-9]{2}\.json',f.name)
+                          and f.is_file() and not f.is_symlink() and f.resolve().is_relative_to(p)]
+                transitions=sorted(f for f in folder.glob('stage-*.json') if re.fullmatch(r'stage-[0-9]{5}\.json',f.name)
+                                   and f.is_file() and not f.is_symlink() and f.resolve().is_relative_to(p))
+                selected.extend(transitions[-30:])
                 selected += [folder/n for n in ['viola-deletion-events.jsonl','stage-observations.jsonl','jehuty-combat.jsonl'] if (folder/n).is_file() and (folder/n).resolve().is_relative_to(p)]
-                files.extend((f,'captures/'+folder.name+'/'+f.name) for f in selected)
+                files.extend((f,prefix+f.relative_to(p).as_posix()) for f in selected)
     prefs=pp.STATE/'preferences.json'
     if prefs.exists():files.append((prefs,'preferences.json'))
     replacements=[(str(pp.HOME),'<BETA_DATA>'),(str(pp.game()),'<GAME>'),(str(pp.PACKAGE),'<APP>'),(str(Path.home()),'<USER>')]
@@ -109,7 +137,23 @@ def export_report(destination,current=None):
             for value in [raw,raw.replace('\\','/'),raw.replace('\\','\\\\'),json.dumps(raw)[1:-1],json.dumps(raw.replace('\\','/'))[1:-1]]:text=text.replace(value,replacement)
         return text
     with zipfile.ZipFile(destination,'x',zipfile.ZIP_DEFLATED) as z:
-        z.writestr('report.json',json.dumps(dict(format=1,version=VERSION,created_utc=datetime.now(timezone.utc).isoformat(),game_assets_included=False,saves_included=False,dumps_included=False,paths_redacted=True),indent=2))
+        shortened=[]
+        limit=8*1024*1024
         for f,name in files:
-            if not f.is_symlink() and f.stat().st_size<=8*1024*1024:z.writestr(name,redact(f.read_text(encoding='utf-8-sig',errors='replace')))
+            if f.is_symlink():continue
+            size=f.stat().st_size
+            if size>limit and f.suffix!='.jsonl':continue
+            with f.open('rb') as source:
+                if size>limit:
+                    # Read at most the tail of the trace. Drop any partial
+                    # first/last record, including an in-progress sample.
+                    source.seek(size-limit-1)
+                    previous=source.read(1)
+                    data=source.read(limit)
+                    if previous!=b'\n':data=data.partition(b'\n')[2]
+                    if not data.endswith(b'\n'):data=data[:data.rfind(b'\n')+1]
+                    shortened.append(dict(file=name,original_bytes=size,tail_bytes=len(data)))
+                else:data=source.read(size)
+            z.writestr(name,redact(data.decode('utf-8-sig',errors='replace')))
+        z.writestr('report.json',redact(json.dumps(dict(format=1,version=VERSION,created_utc=datetime.now(timezone.utc).isoformat(),build_contexts=contexts,game_assets_included=False,saves_included=False,dumps_included=False,paths_redacted=True,shortened_traces=shortened),indent=2)))
     return str(destination)

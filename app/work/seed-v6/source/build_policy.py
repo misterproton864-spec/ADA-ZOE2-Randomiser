@@ -1,10 +1,11 @@
 import portable_paths as _portable
 """Current release constraints. Static validation cannot certify live arenas."""
 from collections import Counter
-from experimental_bosses import neith_selection,neith_readiness
 
 def assess(manifest, story):
     blockers = list(manifest.get('effective_settings',{}).get('blocked',[]))
+    if manifest.get('original_input_mode')=='steam-read-only' and manifest.get('deploy_mode')!='in-place':
+        blockers.append('This seed reads directly from Steam. Apply requires the in-place installer without backups.')
     from boss_qualification import blockers as live_blockers
     blockers.extend(live_blockers(story))
     settings=manifest.get('settings',{})
@@ -54,7 +55,6 @@ def assess(manifest, story):
             blockers.append('Fresh full boss-spawn validation required.')
         if {r['file'] for r in manifest.get('runtime_helpers',[])}!=helpers(settings)|boss_helpers(settings,story)|swarm_runtime|health_runtime|hidden_runtime:
             blockers.append('Unexpected or missing test runtime helpers.')
-        if manifest.get('settings',{}).get('include_neith_experimental'):blockers.append(neith_readiness()['reason'])
         return dict(format=2,passed=not blockers,blockers=blockers,profile='experimental-boss-test',
                     repeat_rule=settings.get('repeat_rule'),randomised_bosses=len(story),gameplay_verified=False,
                     limitations=['Boss arena spawn/movement/death and a complete Normal run remain unverified.'])
@@ -66,15 +66,10 @@ def assess(manifest, story):
             blockers.append('Fresh native resource and progression preservation check required.')
         if {h['file'] for h in manifest.get('runtime_helpers',[])}!=helpers(settings)|swarm_runtime|health_runtime:
             blockers.append('Original-boss mode contains unexpected runtime helpers.')
-        if manifest.get('settings',{}).get('include_neith_experimental') or manifest.get('settings',{}).get('include_viola_ai'):
+        if settings.get('include_viola_ai'):
             blockers.append('Experimental bosses cannot be enabled in original-boss mode.')
         return dict(format=2,passed=not blockers,blockers=blockers,profile='native-bosses',
                     randomised_bosses=0,native_bosses_preserved=True,gameplay_verified=False)
-    try:
-        if neith_selection(manifest.get('settings',{}).get('include_neith_experimental',False)):
-            blockers.append(neith_readiness()['reason'])
-    except ValueError as ex:
-        blockers.append(str(ex))
     counts = Counter(row.get('identity') for row in story)
     repeated = sorted(str(k) for k, n in counts.items() if n > 1)
     if repeated:

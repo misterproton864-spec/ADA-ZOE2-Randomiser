@@ -86,7 +86,8 @@ def verify(package):
             'Health multiplier report differs from requested settings')
     require(health['enabled']==(settings['enemy_health_multiplier']>1 or settings['boss_health_multiplier']>1),
             'Health helper enablement differs')
-    original=resolve_stage(VAN);a=Archive(p/'STAGE.DAT');stock=Archive(original['path'])
+    from archive_tools import seed_stage
+    original=resolve_stage(VAN);a=Archive(p/'STAGE.DAT',source=seed_stage(p));stock=Archive(original['path'])
     if health['enabled']:
         expected_helpers.add(HEALTH_HELPER)
         require(sha(p/health['target_file'])==health['target_sha256'] and

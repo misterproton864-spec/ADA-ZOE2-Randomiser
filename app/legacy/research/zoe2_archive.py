@@ -9,6 +9,8 @@ Only the encrypted little-endian ZOE2 archive profile is supported.
 """
 import argparse
 import array
+from collections import OrderedDict
+from contextvars import ContextVar
 import json
 from pathlib import Path
 import re
@@ -16,6 +18,7 @@ import struct
 import sys
 import zlib
 
+bulk_xor = ContextVar('archive_bulk_xor', default=None)
 MASK = 0xffffffff
 MULT = 0x02e90edd
 FOLDERS = {0x7f010000: 'nocache', 0x7f000002: 'cache',
@@ -42,6 +45,10 @@ def strcode32(s):
 def xor_words(data, key, increment):
     if len(data) % 4:
         raise ValueError('Word stream is not aligned')
+    if len(data) >= 65536:
+        accelerator = bulk_xor.get()
+        if accelerator is not None:
+            return accelerator(data, key, increment)
     words = array.array('I')
     words.frombytes(data)
     if sys.byteorder != 'little':
@@ -63,8 +70,11 @@ def read_exact(f, start, size):
     return result
 
 class Archive:
-    def __init__(self, path):
-        self.path = Path(path)
+    def __init__(self, path, *, decoded_cache_bytes=0, source=None):
+        self._decoded_cache = OrderedDict()
+        self._decoded_cache_bytes = 0
+        self._decoded_cache_limit = decoded_cache_bytes
+        self.path = Path(path) if source is None else source
         self.size = self.path.stat().st_size
         with self.path.open('rb') as f:
             self.seed = struct.unpack('<I', read_exact(f, 0, 4))[0]
@@ -142,6 +152,22 @@ class Archive:
         return groups
 
     def decode(self, group):
+        if self._decoded_cache_limit and group['compressed_size'] is not None:
+            key = (group['location'], group['compressed_size'], group['decoded_size'])
+            if key in self._decoded_cache:
+                self._decoded_cache.move_to_end(key)
+                return self._decoded_cache[key]
+            decoded = self._decode(group)
+            if len(decoded) <= self._decoded_cache_limit:
+                while self._decoded_cache_bytes + len(decoded) > self._decoded_cache_limit:
+                    _, discarded = self._decoded_cache.popitem(last=False)
+                    self._decoded_cache_bytes -= len(discarded)
+                self._decoded_cache[key] = decoded
+                self._decoded_cache_bytes += len(decoded)
+            return decoded
+        return self._decode(group)
+
+    def _decode(self, group):
         with self.path.open('rb') as f:
             if group['compressed_size'] is None:
                 return read_exact(f, group['location'], group['decoded_size'])

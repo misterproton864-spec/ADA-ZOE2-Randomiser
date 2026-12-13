@@ -3,7 +3,7 @@ import hashlib
 import struct
 
 from mixed_boss_catalog import payloads,assets
-from boss_test_profile import (campaign_catalog,nephtis_support_assets,
+from boss_test_profile import (campaign_catalog,nephtis_support_assets,add_aumaan_panel_assets,
     BA02_INHERT_BOUNDS,BA02_SOURCE_POSITION,CS01_INHERT_BOUNDS,CS01_SOURCE_POSITION)
 from boss_variant_pool import variant_profiles,choose_profile,unique_assignments
 from boss_handoff import append_mixed_handoff
@@ -34,8 +34,8 @@ def sound_packs(archive,stage):
 def allocation(seed,settings,profiles,variants,stages=STAGES,native=None,require_sequence=True,*,native_form_only=True):
     if native is None:native=NATIVE
     selected=set(settings['enabled_bosses'])
-    if require_sequence and ('Inhert' not in selected or not settings.get('include_inhert_experimental')):
-        raise ValueError('Boss Sequence requires selected experimental Inhert while its native two-phase encounter is retained')
+    if not settings.get('include_inhert_experimental'):
+        selected.discard('Inhert')
     if native_form_only:
         pools={stage:selected-{native[stage]} for stage in stages}
     else:
@@ -69,7 +69,7 @@ def allocation(seed,settings,profiles,variants,stages=STAGES,native=None,require
     return rows
 
 
-def build(seed,stock,settings,stages=STAGES,native=None,require_sequence=True,*,native_form_only=True):
+def build(seed,stock,settings,stages=STAGES,native=None,require_sequence=True,*,native_form_only=True,panel_resources=2):
     import mixed_boss_catalog
     mixed_boss_catalog.ORIGINAL=stock.path
     _,_,profiles,_,_,_,_=campaign_catalog(seed)
@@ -104,6 +104,8 @@ def build(seed,stock,settings,stages=STAGES,native=None,require_sequence=True,*,
         patched,report=append_mixed_handoff(data,[dict(offset=offset,command=command,phase_index=0)],
             profile,hashlib.sha256(data).hexdigest(),suppress_nephtis_pole_visuals=True,guard_source_fades=True)
         required,textures,assetreport=assets(stock,profile)
+        if panel_resources:
+            add_aumaan_panel_assets(stock,stage,files,required,textures,assetreport,report,panel_resources)
         assetreport['motion_dependencies']=sorted(assetreport.get('motion_dependencies',[]),
             key=lambda row:(row['script'],row['library']))
         assetreport['files']=sorted(assetreport['files'],key=lambda row:row['name'])

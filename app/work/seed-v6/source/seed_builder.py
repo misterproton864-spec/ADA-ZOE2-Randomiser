@@ -12,7 +12,6 @@ from nephtis_encounter_support import append_nephtis_support,SNOW_POLES,SNOW_CUB
 from reward_rules import weapon_permutation
 from stage_compatibility import regular_pool,suppress_incompatible_pools
 from randomizer_settings import enemy_weights,boss_selection,weapon_selection,weighted_enemy,enemy_level,BOSSES,WEAPONS
-from experimental_bosses import neith_selection,require_neith_available,ExperimentalBossUnavailable
 ROOT=Path(__file__).resolve().parents[1]
 GAME=Path(str(_portable.game()))
 CSC=_portable.compiler()
@@ -34,7 +33,7 @@ def boss_schedule(seed,enabled_bosses=None):
  return rows
 def compile_cs(source,target):
  subprocess.run([CSC,'/nologo','/platform:x64','/optimize+','/out:'+str(target),str(source)],check=True)
-def generate(seed,directory,skip_atlases=False,include_viola_ai=False,settings=None,include_neith_experimental=False):
+def generate(seed,directory,skip_atlases=False,include_viola_ai=False,settings=None):
  settings=dict(settings or {})
  if include_viola_ai:settings['include_viola_ai']=True
  from settings_contract import normalise
@@ -42,18 +41,16 @@ def generate(seed,directory,skip_atlases=False,include_viola_ai=False,settings=N
  from native_seed_rules import mode
  if mode((settings or {}).get('boss_mode','shuffle_test')) in ('native','shuffle_test'):
   from native_seed_builder import generate as native_generate
-  return native_generate(seed,directory,settings,include_neith_experimental)
+  return native_generate(seed,directory,settings)
  seed=str(seed)
  if not seed.strip():raise ValueError('Seed must contain text or an integer')
  options=dict(settings or {});include_viola_ai=options.get('include_viola_ai',include_viola_ai)
- include_neith_experimental=neith_selection(options.get('include_neith_experimental',include_neith_experimental))
- require_neith_available(include_neith_experimental)
  source_hashes={p.name:sha(p) for p in Path(__file__).parent.glob('*.py')}
  weights=enemy_weights(options.get('enemy_percentages'));selected_bosses=boss_selection(options.get('enabled_bosses'),include_viola_ai)
  selected_weapons=weapon_selection(options.get('enabled_subweapons'))
  levels=options.get('randomise_enemy_levels',False)
  if type(levels) is not bool:raise ValueError('Enemy level toggle must be true or false')
- options=dict(boss_mode='shuffle',enemy_percentages=weights,enabled_bosses=selected_bosses,enabled_subweapons=selected_weapons,include_viola_ai=include_viola_ai,randomise_enemy_levels=levels,include_neith_experimental=include_neith_experimental)
+ options=dict(boss_mode='shuffle',enemy_percentages=weights,enabled_bosses=selected_bosses,enabled_subweapons=selected_weapons,include_viola_ai=include_viola_ai,randomise_enemy_levels=levels)
  allocations=boss_schedule(seed,selected_bosses)
  from original_inputs import resolve as resolve_original_inputs
  original_inputs=resolve_original_inputs(GAME,VAN)
@@ -68,7 +65,6 @@ def generate(seed,directory,skip_atlases=False,include_viola_ai=False,settings=N
  save(out/'original-inputs.json',original_inputs)
  m['settings']['enemy_percentages']=weights;m['settings']['enabled_bosses']=selected_bosses;m['settings']['enabled_subweapons']=selected_weapons
  m['settings']['randomise_enemy_levels']=levels
- m['settings']['include_neith_experimental']=include_neith_experimental
  aliases=copy.deepcopy(m['atlas_aliases'])
  # Start every build from the same pinned V5 input, never the installed seed.
  def get(stage):return updates.setdefault(stage,payloads(base,stage).copy())
@@ -197,15 +193,20 @@ def generate(seed,directory,skip_atlases=False,include_viola_ai=False,settings=N
  sp.write_text(text.replace('(uint)3972873655','(uint)'+str(int.from_bytes(rank(seed,'spider','runtime')[:4],'little'))));compile_cs(sp,sp.with_suffix('.exe'))
  # Reuse the tested music compiler, with seed and output roots parameterized.
  audio=(W/'ship-v5/source/build_audio.py').read_text()
+ from beyond_bounds import BANK,MEDIA
+ audio_has_donor=(original_inputs.get('source_access')!='steam-read-only' or
+                  all((GAME/'sound/Windows'/name).is_file() for name in (BANK,f'{MEDIA}.wem')))
  audio=audio.replace("R=Path(__file__).resolve().parents[1];W=R.parent;OUT=R/'Ship-v5'",'R=Path('+repr(str(directory))+');W=Path('+repr(str(W))+');OUT=R/\'Ship-v5\'')
  audio=audio.replace("SEED=json.loads((R/'seed.json').read_text())['seed']",'SEED='+repr(seed))
- audio=audio.replace(' # Reuse the previously machine-tested', ' from beyond_bounds import prepare\n patches.extend(prepare(tree,OUT))\n # Reuse the previously machine-tested')
+ if audio_has_donor:
+  audio=audio.replace(' # Reuse the previously machine-tested', ' from beyond_bounds import prepare\n patches.extend(prepare(tree,OUT))\n # Reuse the previously machine-tested')
  voice_start=audio.index(' # Expand from two hardcoded pairs')
  voice_end=audio.index(" for bank in m['original_music_banks']:",voice_start)
  audio=audio[:voice_start]+" from ada_gameplay import build as build_ada\n voices,voice_report=build_ada(tree,OUT,SEED,SOUND,clean)\n m=json.loads((OUT/'manifest.json').read_text());m['music_track_shuffle']=json.loads((R/'reports/music-tracks-verification.json').read_text())\n m['ada_overlay']=voice_report\n mapping=voice_report['mapping']\n"+audio[voice_end:]
  audio=audio.replace("print('ADA',len(voices),'files',mapping,flush=True)","print('Compatible ADA gameplay clips shuffled:',len(mapping),flush=True)")
  audio=audio.replace(' exec(compile(text'," from audio_generation_support import pinned_music_input\n text=pinned_music_input(text,Path("+repr(original_inputs['stage']['path'])+"))\n exec(compile(text")
- audio=audio.replace(" exec(compile(text", " text=text.replace('families={};ineligible=[]',\"bank_stages[0xf0b0].update(bank_stages[0x2287f])\\n families={};ineligible=[]\")\n text=text.replace(\"assert (GAME/'sound/Windows'/path).is_file()\",\"assert (GAME/'sound/Windows'/path).is_file() or (ROOT/'Ship-v5/audio/files'/path).is_file()\")\n exec(compile(text")
+ if audio_has_donor:
+  audio=audio.replace(" exec(compile(text", " text=text.replace('families={};ineligible=[]',\"bank_stages[0xf0b0].update(bank_stages[0x2287f])\\n families={};ineligible=[]\")\n text=text.replace(\"assert (GAME/'sound/Windows'/path).is_file()\",\"assert (GAME/'sound/Windows'/path).is_file() or (ROOT/'Ship-v5/audio/files'/path).is_file()\")\n exec(compile(text")
  # build_audio has its normal main guard; call explicitly.
  audioenv={'__name__':'seeded_audio','__file__':str(W/'ship-v5/source/build_audio.py')};exec(compile(audio,'seeded_audio_builder','exec'),audioenv);audioenv['build']()
  m=json.loads((out/'manifest.json').read_text())
@@ -265,9 +266,8 @@ def generate(seed,directory,skip_atlases=False,include_viola_ai=False,settings=N
  save(out/'checksums.json',{p.relative_to(out).as_posix():sha(p) for p in out.rglob('*') if p.is_file() and p.name!='checksums.json'})
  print('BUILD COMPLETE',json.dumps(result),flush=True);return result
 if __name__=='__main__':
- p=argparse.ArgumentParser();p.add_argument('--seed',required=True);p.add_argument('--output',required=True);p.add_argument('--skip-atlases',action='store_true');p.add_argument('--include-viola-ai',action='store_true');p.add_argument('--include-neith-experimental',action='store_true');p.add_argument('--settings');a=p.parse_args()
- try:result=generate(a.seed,a.output,a.skip_atlases,a.include_viola_ai,json.loads(Path(a.settings).read_text()) if a.settings else None,a.include_neith_experimental)
- except ExperimentalBossUnavailable as ex:print('BUILD BLOCKED: '+str(ex),file=sys.stderr);sys.exit(2)
+ p=argparse.ArgumentParser();p.add_argument('--seed',required=True);p.add_argument('--output',required=True);p.add_argument('--skip-atlases',action='store_true');p.add_argument('--include-viola-ai',action='store_true');p.add_argument('--settings');a=p.parse_args()
+ result=generate(a.seed,a.output,a.skip_atlases,a.include_viola_ai,json.loads(Path(a.settings).read_text()) if a.settings else None)
  if result.get('installable'):
   from build_cleanup import cleanup_after_build
   print('Build retained. Automatic build deletion is disabled in the tester edition.',flush=True)
