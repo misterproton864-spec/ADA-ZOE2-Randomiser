@@ -59,6 +59,6 @@ def audit(root=ROOT, snapshot='source-local26.json'):
                 game_accessed=False, gameplay_verified=False, errors=errors)
 
 if __name__ == '__main__':
-    result = audit()
+    result = audit(snapshot='source-local27-test4.json')
     print(json.dumps(result, indent=2))
     raise SystemExit(0 if result['passed'] else 1)
